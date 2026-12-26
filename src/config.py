@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 if getattr(sys, "frozen", False):
@@ -26,6 +26,64 @@ MODEL_3D_PATH = (
     else (_FBX_IN_MODEL if _FBX_IN_MODEL.exists() else _FBX_IN_ASSETS)
 )
 SETTINGS_PATH = APP_DIR / "settings.json"
+
+
+@dataclass(frozen=True)
+class QuickAccessItem:
+    """Descriptor for an action/toggle available on the floating quick-access panel."""
+
+    id: str
+    icon: str
+    label: str
+    description: str
+    category: str
+    checkable: bool = False
+
+
+QUICK_ACCESS_ITEMS: tuple[QuickAccessItem, ...] = (
+    QuickAccessItem("wave", "👋", "Помахать рукой", "Разовое приветствие", "Анимации"),
+    QuickAccessItem("cheer", "✨", "Подбодрить", "Анимация «Ура!» со звёздочками", "Анимации"),
+    QuickAccessItem("jump", "⭐", "Подпрыгнуть", "Весёлый прыжок с сердечками", "Анимации"),
+    QuickAccessItem("twirl", "🌀", "Покружиться 360°", "Полный оборот вокруг себя", "Анимации"),
+    QuickAccessItem("dance_loop", "💃", "Постоянный танец", "Вкл/выкл бесконечный танец", "Анимации", checkable=True),
+    QuickAccessItem("vrma_peace", "✌", "Знак мира (VRMA)", "Поза из VRMA пака", "Анимации"),
+    QuickAccessItem("notes", "📝", "Быстрые заметки", "Открыть блокнот со списком дел", "Инструменты"),
+    QuickAccessItem("timer_custom", "⏱", "Свой таймер", "Напоминание на нужное время", "Инструменты"),
+    QuickAccessItem("timer_25", "🍅", "Pomodoro (25 мин)", "Быстрый запуск 25-минутного таймера", "Инструменты"),
+    QuickAccessItem("music", "🎵", "Реакция на музыку", "Вкл/выкл реакцию на звук ПК", "Инструменты", checkable=True),
+    QuickAccessItem("mood_cycle", "😊", "Сменить настроение", "Переключать Авто / Радость / Подмиг. / Сон", "Поведение и вид"),
+    QuickAccessItem("bubbles", "💬", "Облачка с фразами", "Вкл/выкл реплики персонажа", "Поведение и вид", checkable=True),
+    QuickAccessItem("track_cursor", "👀", "Следить за курсором", "Вкл/выкл движение глаз за мышкой", "Поведение и вид", checkable=True),
+    QuickAccessItem("always_on_top", "📌", "Поверх всех окон", "Держать Roxy поверх других окон", "Поведение и вид", checkable=True),
+    QuickAccessItem("lock_position", "🔒", "Закрепить позицию", "Запретить случайное перетаскивание", "Поведение и вид", checkable=True),
+    QuickAccessItem("mode_switch", "🎭", "Переключить 2D / 3D", "Сменить 2D-арт на 3D-модель и обратно", "Поведение и вид"),
+    QuickAccessItem("auto_spin_3d", "🔄", "Авто-вращение 3D", "Плавный поворот 3D-модели 360°", "Поведение и вид", checkable=True),
+    QuickAccessItem("reset_pos", "📍", "Вернуть в угол экрана", "Сбросить позицию в правый нижний угол", "Поведение и вид"),
+    QuickAccessItem("hide_to_tray", "🔽", "Скрыть в трей", "Свернуть персонажа в системный трей", "Поведение и вид"),
+)
+
+QUICK_ACCESS_BY_ID: dict[str, QuickAccessItem] = {item.id: item for item in QUICK_ACCESS_ITEMS}
+
+DEFAULT_QUICK_ACCESS_IDS: list[str] = [
+    "wave",
+    "dance_loop",
+    "notes",
+    "timer_custom",
+    "music",
+]
+
+
+def normalize_quick_access_items(raw_items: object) -> list[str]:
+    """Filter and deduplicate persisted quick-access item IDs while preserving order."""
+    if not isinstance(raw_items, list):
+        return list(DEFAULT_QUICK_ACCESS_IDS)
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for entry in raw_items:
+        if isinstance(entry, str) and entry in QUICK_ACCESS_BY_ID and entry not in seen:
+            seen.add(entry)
+            cleaned.append(entry)
+    return cleaned
 
 
 @dataclass
@@ -50,6 +108,8 @@ class CompanionSettings:
     music_sensitivity: float = 1.0
     forced_mood: str = "auto"
     notes: str = ""
+    show_quick_panel: bool = True
+    quick_access_items: list[str] = field(default_factory=lambda: list(DEFAULT_QUICK_ACCESS_IDS))
 
 
 def load_settings() -> CompanionSettings:
@@ -60,6 +120,8 @@ def load_settings() -> CompanionSettings:
         raw = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
         valid_fields = {f for f in CompanionSettings.__dataclass_fields__}
         filtered = {k: v for k, v in raw.items() if k in valid_fields}
+        if "quick_access_items" in filtered:
+            filtered["quick_access_items"] = normalize_quick_access_items(filtered["quick_access_items"])
         return CompanionSettings(**filtered)
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return CompanionSettings()

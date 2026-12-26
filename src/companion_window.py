@@ -25,7 +25,13 @@ from .personality import (
 from .physics import CompanionAnimator
 from .renderer_3d import Character3DRenderer
 from .rig_renderer import CharacterRigRenderer
-from .widgets import CustomTimerDialog, QuickNotesDialog, SpeechBubble
+from .widgets import (
+    CustomTimerDialog,
+    QuickAccessConfigDialog,
+    QuickAccessPanel,
+    QuickNotesDialog,
+    SpeechBubble,
+)
 
 
 MENU_QSS = """
@@ -69,6 +75,11 @@ class CompanionWindow(QWidget):
         self.animator.set_forced_mood(self.settings.forced_mood)
 
         self.bubble = SpeechBubble()
+        self.quick_panel = QuickAccessPanel()
+        self.quick_panel.action_triggered.connect(self._on_quick_action)
+        self.quick_panel.configure_requested.connect(self._open_quick_access_config)
+        self.quick_panel.hide_requested.connect(lambda: self._toggle_quick_panel(False))
+        self.quick_panel.set_items(self.settings.quick_access_items)
 
         # Auto-pick comfortable scale on first run (~47% of screen height)
         screen = QGuiApplication.primaryScreen()
@@ -138,6 +149,10 @@ class CompanionWindow(QWidget):
         self._frame_timer.start(16)
 
         self.show()
+        self._sync_quick_panel_states()
+        if self.settings.show_quick_panel:
+            self._update_quick_panel_position()
+            self.quick_panel.show()
         if self.settings.enable_bubbles:
             QTimer.singleShot(650, self._greet_with_wave)
 
@@ -158,6 +173,7 @@ class CompanionWindow(QWidget):
 
     def _toggle_dance_loop(self, checked: bool) -> None:
         self.animator.set_loop_action("dance" if checked else None)
+        self._sync_quick_panel_states()
         if checked:
             self._say("Включаем танцевальный режим Neo Patisserie!", mood="happy", duration=3.2, blush=True)
         else:
@@ -185,13 +201,20 @@ class CompanionWindow(QWidget):
         self._sync_window_size()
         self._clamp_to_screens()
         self._update_bubble_position()
+        self._update_quick_panel_position()
+        self._sync_quick_panel_states()
         msg = "Переключилась на 3D-модель!" if self._is_3d else "Переключилась на 2D-персонажа!"
         self._say(msg, mood="happy", duration=3.0, blush=True)
+
+    def _set_auto_spin_3d(self, enabled: bool) -> None:
+        self._auto_spin_3d = bool(enabled)
+        self._sync_quick_panel_states()
 
     def _reset_3d_yaw(self) -> None:
         self._auto_spin_3d = False
         self.settings.model_yaw_deg = -10.5
         save_settings(self.settings)
+        self._sync_quick_panel_states()
         self._say("Возвращаюсь в обычный ракурс!", mood="wink", duration=2.4)
 
     def _apply_window_flags(self, initial: bool = False) -> None:
@@ -205,6 +228,7 @@ class CompanionWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, self.settings.click_through)
         self.setMouseTracking(True)
         self.bubble.set_always_on_top(self.settings.always_on_top)
+        self.quick_panel.set_always_on_top(self.settings.always_on_top)
         if not initial:
             self.show()
 
@@ -239,6 +263,8 @@ class CompanionWindow(QWidget):
         if save:
             save_settings(self.settings)
         self._update_bubble_position()
+        self._update_quick_panel_position()
+        self._update_quick_panel_position()
 
     def _head_anchor_canvas(self) -> QPointF:
         if self._is_3d:
@@ -259,6 +285,42 @@ class CompanionWindow(QWidget):
     def _update_bubble_position(self) -> None:
         if self.bubble.isVisible():
             self.bubble.reposition(self._head_anchor_global(), self.width())
+
+    def _update_quick_panel_position(self) -> None:
+        if not self.settings.show_quick_panel or not self.isVisible():
+            return
+        feet_y_global = self.y() + int(round(self.renderer.feet_anchor.y() * self.settings.scale))
+        self.quick_panel.reposition(self.frameGeometry(), feet_y_global)
+
+    def _sync_quick_panel_states(self) -> None:
+        checked_map = {
+            "dance_loop": self.animator._loop_action == "dance",
+            "music": self.settings.enable_music_reaction,
+            "bubbles": self.settings.enable_bubbles,
+            "track_cursor": self.settings.track_cursor,
+            "always_on_top": self.settings.always_on_top,
+            "lock_position": self.settings.lock_position,
+            "auto_spin_3d": self._is_3d and self._auto_spin_3d,
+        }
+        enabled_map = {
+            "auto_spin_3d": self._is_3d,
+            "mode_switch": self._is_3d or MODEL_3D_PATH.exists(),
+        }
+        tooltip_overrides = {
+            "mode_switch": (
+                "Переключиться на 2D-персонажа"
+                if self._is_3d
+                else ("Переключиться на 3D-модель" if MODEL_3D_PATH.exists() else "3D-модель не найдена")
+            ),
+            "auto_spin_3d": (
+                "Авто-вращение 3D\nПлавный поворот 3D-модели 360°"
+                if self._is_3d
+                else "Авто-вращение 3D\n(доступно только в 3D-режиме)"
+            ),
+        }
+        if self._reminder_timer.isActive():
+            tooltip_overrides["timer_custom"] = f"Свой таймер\nАктивен: «{self._reminder_label}»"
+        self.quick_panel.sync_states(checked_map, enabled_map, tooltip_overrides)
 
     def _say(self, text: str, mood: str | None = None, duration: float = 4.2, blush: bool = False) -> None:
         if mood:
@@ -398,7 +460,8 @@ class CompanionWindow(QWidget):
         if self._orbiting:
             if not self._orbit_started_moved and (gpos - self._orbit_press_global).manhattanLength() >= 5:
                 self._orbit_started_moved = True
-                self._auto_spin_3d = False
+                if self._auto_spin_3d:
+                    self._set_auto_spin_3d(False)
             if self._orbit_started_moved:
                 dx = gpos.x() - self._orbit_last_x
                 self._orbit_last_x = gpos.x()
@@ -430,6 +493,7 @@ class CompanionWindow(QWidget):
 
                 self.move(gpos - self._drag_offset)
                 self._update_bubble_position()
+                self._update_quick_panel_position()
             return
 
         # Hover headpat detection (moving mouse across head without clicking!)
@@ -484,6 +548,7 @@ class CompanionWindow(QWidget):
             self.settings.pos_y = self.y()
             save_settings(self.settings)
             self._update_bubble_position()
+            self._update_quick_panel_position()
             if random.random() < 0.45:
                 self._say(random.choice(DRAG_LAND_LINES), mood="happy", duration=2.4)
         else:
@@ -540,12 +605,14 @@ class CompanionWindow(QWidget):
         self.settings.pos_y = self.y()
         save_settings(self.settings)
         self._update_bubble_position()
+        self._update_quick_panel_position()
 
     def _start_timer(self, minutes: int, label: str) -> None:
         self._reminder_label = label
         self._reminder_timer.start(minutes * 60 * 1000)
         hpt = self._head_anchor_canvas()
         self.animator.spawn_burst("sparkle", hpt.x(), hpt.y() + 55.0, count=5)
+        self._sync_quick_panel_states()
         self._say(f"Поставила таймер на {minutes} мин: «{label}»!", mood="wink", duration=3.8)
 
     def _on_reminder_fired(self) -> None:
@@ -559,6 +626,7 @@ class CompanionWindow(QWidget):
         self.animator.spawn_burst("sparkle", hpt.x(), hpt.y() + 55.0, count=8)
         self.animator.spawn_burst("heart", hpt.x(), hpt.y() + 80.0, count=5)
         self.animator.trigger_action("jump", duration=0.85)
+        self._sync_quick_panel_states()
         self._say(f"Дзынь! {self._reminder_label}", mood="happy", duration=7.0, blush=True)
 
     def _open_custom_timer(self) -> None:
@@ -603,7 +671,7 @@ class CompanionWindow(QWidget):
 
             act_spin = QAction("Плавное авто-вращение 360°", cam_menu, checkable=True)
             act_spin.setChecked(self._auto_spin_3d)
-            act_spin.triggered.connect(lambda chk: setattr(self, "_auto_spin_3d", bool(chk)))
+            act_spin.triggered.connect(self._set_auto_spin_3d)
             cam_menu.addAction(act_spin)
 
             cam_menu.addSeparator()
@@ -730,6 +798,16 @@ class CompanionWindow(QWidget):
         act_notes.triggered.connect(self._open_notes)
         menu.addAction(act_notes)
 
+        quick_menu = menu.addMenu("Панель быстрого доступа")
+        act_quick_vis = QAction("Показывать мини-панель", quick_menu, checkable=True)
+        act_quick_vis.setChecked(self.settings.show_quick_panel)
+        act_quick_vis.triggered.connect(self._toggle_quick_panel)
+        quick_menu.addAction(act_quick_vis)
+
+        act_quick_cfg = QAction("Настроить функции панели...", quick_menu)
+        act_quick_cfg.triggered.connect(self._open_quick_access_config)
+        quick_menu.addAction(act_quick_cfg)
+
         menu.addSeparator()
 
         # Size submenu
@@ -790,11 +868,83 @@ class CompanionWindow(QWidget):
     def _set_flag(self, attr: str, value: bool) -> None:
         setattr(self.settings, attr, value)
         save_settings(self.settings)
+        self._sync_quick_panel_states()
+
+    def _toggle_quick_panel(self, checked: bool) -> None:
+        self.settings.show_quick_panel = bool(checked)
+        save_settings(self.settings)
+        if self.settings.show_quick_panel and self.isVisible():
+            self._update_quick_panel_position()
+            self._sync_quick_panel_states()
+            self.quick_panel.show()
+        else:
+            self.quick_panel.hide()
+
+    def _open_quick_access_config(self) -> None:
+        dlg = QuickAccessConfigDialog(self.settings.quick_access_items)
+
+        def on_changed(new_ids: list[str]) -> None:
+            self.settings.quick_access_items = list(new_ids)
+            save_settings(self.settings)
+            self.quick_panel.set_items(self.settings.quick_access_items)
+            self._sync_quick_panel_states()
+            if self.settings.show_quick_panel and self.isVisible():
+                self._update_quick_panel_position()
+                self.quick_panel.show()
+
+        dlg.items_changed.connect(on_changed)
+        dlg.exec()
+
+    def _on_quick_action(self, action_id: str) -> None:
+        self._last_activity_time = time.monotonic()
+        if action_id in ("wave", "cheer", "jump", "twirl", "vrma_peace"):
+            self._play_action(action_id)
+        elif action_id == "dance_loop":
+            self._toggle_dance_loop(self.animator._loop_action != "dance")
+        elif action_id == "notes":
+            self._open_notes()
+        elif action_id == "timer_custom":
+            self._open_custom_timer()
+        elif action_id == "timer_25":
+            self._start_timer(25, "Pomodoro (25 мин)")
+        elif action_id == "music":
+            self._toggle_music_reaction(not self.settings.enable_music_reaction)
+        elif action_id == "mood_cycle":
+            order = ("auto", "happy", "wink", "sleepy")
+            cur = self.settings.forced_mood if self.settings.forced_mood in order else "auto"
+            nxt = order[(order.index(cur) + 1) % len(order)]
+            self._set_mood(nxt)
+            mood_names = {
+                "auto": "Авто",
+                "happy": "Радостная",
+                "wink": "Подмигивает",
+                "sleepy": "Сонная",
+            }
+            self._say(f"Настроение: {mood_names[nxt]}", duration=2.2)
+        elif action_id == "bubbles":
+            self._set_flag("enable_bubbles", not self.settings.enable_bubbles)
+        elif action_id == "track_cursor":
+            self._set_flag("track_cursor", not self.settings.track_cursor)
+        elif action_id == "always_on_top":
+            self._toggle_always_on_top(not self.settings.always_on_top)
+        elif action_id == "lock_position":
+            self._set_flag("lock_position", not self.settings.lock_position)
+        elif action_id == "mode_switch":
+            self._switch_character_mode("2d" if self._is_3d else "3d")
+        elif action_id == "auto_spin_3d":
+            if self._is_3d:
+                self._set_auto_spin_3d(not self._auto_spin_3d)
+        elif action_id == "reset_pos":
+            self.reset_position(save=True)
+        elif action_id == "hide_to_tray":
+            self._toggle_visible()
+        self._sync_quick_panel_states()
 
     def _toggle_music_reaction(self, checked: bool) -> None:
         self.settings.enable_music_reaction = bool(checked)
         save_settings(self.settings)
         self.music_reactor.set_enabled(bool(checked))
+        self._sync_quick_panel_states()
         if not checked:
             self._music_was_active = False
             self._say("Отключила реакцию на музыку~", duration=2.4)
@@ -820,12 +970,14 @@ class CompanionWindow(QWidget):
 
     def _cancel_timer(self) -> None:
         self._reminder_timer.stop()
+        self._sync_quick_panel_states()
         self._say("Таймер отменён!", duration=2.5)
 
     def _toggle_always_on_top(self, checked: bool) -> None:
         self.settings.always_on_top = checked
         save_settings(self.settings)
         self._apply_window_flags()
+        self._sync_quick_panel_states()
 
     def _toggle_click_through(self, checked: bool) -> None:
         self.settings.click_through = checked
@@ -843,8 +995,13 @@ class CompanionWindow(QWidget):
         if self.isVisible():
             self.hide()
             self.bubble.hide()
+            self.quick_panel.hide()
         else:
             self.show()
+            if self.settings.show_quick_panel:
+                self._update_quick_panel_position()
+                self._sync_quick_panel_states()
+                self.quick_panel.show()
             self._say(pick_greeting(), mood="happy", duration=3.5)
 
     def _show_context_menu(self, global_pos: QPoint) -> None:
@@ -872,6 +1029,9 @@ class CompanionWindow(QWidget):
     def notify_already_running(self) -> None:
         if not self.isVisible():
             self.show()
+        if self.settings.show_quick_panel:
+            self._update_quick_panel_position()
+            self.quick_panel.show()
         self.raise_()
         self._say("Я уже тут, на экране!", mood="happy", duration=3.0)
 
@@ -888,6 +1048,8 @@ class CompanionWindow(QWidget):
         self.music_reactor.stop()
         if hasattr(self.renderer, "cleanup"):
             self.renderer.cleanup()
+        self.bubble.close()
+        self.quick_panel.close()
         super().closeEvent(event)
 
     def _quit_app(self) -> None:
@@ -900,5 +1062,6 @@ class CompanionWindow(QWidget):
         if hasattr(self.renderer, "cleanup"):
             self.renderer.cleanup()
         self.bubble.close()
+        self.quick_panel.close()
         self.tray.hide()
         QApplication.quit()

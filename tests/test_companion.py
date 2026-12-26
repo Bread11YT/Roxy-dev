@@ -21,7 +21,14 @@ sys.path.insert(0, str(ROOT))
 
 from src.audio_reactor import AudioAnalyzer, MusicReactor
 from src.companion_window import CompanionWindow
-from src.config import MODEL_3D_PATH, CompanionSettings, load_settings, save_settings
+from src.config import (
+    DEFAULT_QUICK_ACCESS_IDS,
+    MODEL_3D_PATH,
+    CompanionSettings,
+    load_settings,
+    normalize_quick_access_items,
+    save_settings,
+)
 from src.physics import CompanionAnimator
 from src.renderer_3d import Character3DRenderer
 from src.rig_renderer import CharacterRigRenderer
@@ -33,7 +40,7 @@ from src.skeleton import (
     canonical_bone_name,
     load_gltf_animations,
 )
-from src.widgets import CharacterSelectDialog
+from src.widgets import CharacterSelectDialog, QuickAccessConfigDialog, QuickAccessPanel
 
 SCRATCH_DIR = ROOT / "_verify"
 
@@ -542,6 +549,99 @@ class CompanionTests(unittest.TestCase):
         self.assertIsInstance(snap.beat_count, int)
         reactor.set_enabled(False)
         reactor.stop()
+
+    def test_quick_access_panel_and_config_dialog(self) -> None:
+        self.assertEqual(
+            normalize_quick_access_items(["wave", "invalid_id", "wave", "notes"]),
+            ["wave", "notes"],
+        )
+        self.assertEqual(normalize_quick_access_items([]), [])
+
+        panel = QuickAccessPanel()
+        panel.set_items(["wave", "music", "notes"])
+        self.assertEqual(panel.item_ids(), ["wave", "music", "notes"])
+        self.assertIn("music", panel._buttons)
+        self.assertTrue(panel._buttons["music"].isCheckable())
+
+        panel.sync_states({"music": True}, {"wave": True, "music": True, "notes": True})
+        self.assertTrue(panel._buttons["music"].isChecked())
+
+        triggered: list[str] = []
+        panel.action_triggered.connect(triggered.append)
+        panel._buttons["wave"].click()
+        self.assertEqual(triggered, ["wave"])
+
+        panel.show()
+        self.app.processEvents()
+        SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
+        panel.grab().save(str(SCRATCH_DIR / "quick_panel_verify.png"))
+        panel.close()
+
+        dlg = QuickAccessConfigDialog(["wave", "notes"])
+        emitted: list[list[str]] = []
+        dlg.items_changed.connect(emitted.append)
+        self.assertEqual(dlg.selected_ids(), ["wave", "notes"])
+
+        # Toggling checkboxes updates live without closing the dialog
+        dlg._checkboxes["music"].setChecked(True)
+        self.assertTrue(dlg.isVisible() or not dlg.result())
+        self.assertEqual(emitted[-1], ["wave", "notes", "music"])
+
+        dlg.btn_clear.click()
+        self.assertEqual(dlg.selected_ids(), [])
+        self.assertEqual(emitted[-1], [])
+
+        dlg.btn_reset.click()
+        self.assertEqual(dlg.selected_ids(), DEFAULT_QUICK_ACCESS_IDS)
+        self.assertEqual(emitted[-1], DEFAULT_QUICK_ACCESS_IDS)
+
+        dlg.show()
+        self.app.processEvents()
+        dlg.grab().save(str(SCRATCH_DIR / "quick_config_verify.png"))
+        dlg.close()
+
+    def test_quick_access_window_integration(self) -> None:
+        cfg_file = ROOT / "settings.json"
+        backup = cfg_file.read_text(encoding="utf-8") if cfg_file.exists() else None
+        try:
+            win = CompanionWindow(character_mode="2d")
+            self.app.processEvents()
+            self.assertTrue(win.quick_panel.isVisible())
+            self.assertEqual(win.quick_panel.item_ids(), win.settings.quick_access_items)
+
+            # Quick action toggles music reaction and syncs button state
+            prev_music = win.settings.enable_music_reaction
+            win._on_quick_action("music")
+            self.assertEqual(win.settings.enable_music_reaction, not prev_music)
+            if "music" in win.quick_panel._buttons:
+                self.assertEqual(win.quick_panel._buttons["music"].isChecked(), not prev_music)
+
+            # Quick action toggles dance loop
+            win._on_quick_action("dance_loop")
+            self.assertEqual(win.animator._loop_action, "dance")
+            win._on_quick_action("dance_loop")
+            self.assertIsNone(win.animator._loop_action)
+
+            # Hide and re-show quick panel
+            win._toggle_quick_panel(False)
+            self.assertFalse(win.quick_panel.isVisible())
+            win._toggle_quick_panel(True)
+            self.assertTrue(win.quick_panel.isVisible())
+
+            # Context menu includes quick access submenu
+            from PySide6.QtWidgets import QMenu
+            menu = QMenu(win)
+            win._populate_menu(menu)
+            titles = [act.text() for act in menu.actions() if act.text()]
+            self.assertIn("Панель быстрого доступа", titles)
+
+            win.tray.hide()
+            win.close()
+        finally:
+            if backup is not None:
+                cfg_file.write_text(backup, encoding="utf-8")
+            elif cfg_file.exists():
+                cfg_file.unlink()
 
 
 if __name__ == "__main__":
