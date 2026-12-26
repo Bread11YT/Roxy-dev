@@ -22,12 +22,12 @@ sys.path.insert(0, str(ROOT))
 from src.audio_reactor import AudioAnalyzer, MusicReactor
 from src.companion_window import CompanionWindow
 from src.config import (
-    DEFAULT_QUICK_ACCESS_IDS,
+    DEFAULT_MENU_ITEM_IDS,
+    MENU_CUSTOM_ITEMS,
     MODEL_3D_PATH,
-    QUICK_ACCESS_ITEMS,
     CompanionSettings,
     load_settings,
-    normalize_quick_access_items,
+    normalize_menu_items,
     save_settings,
 )
 from src.physics import CompanionAnimator
@@ -43,9 +43,8 @@ from src.skeleton import (
 )
 from src.widgets import (
     CharacterSelectDialog,
-    QuickAccessConfigDialog,
-    QuickAccessPanel,
-    render_quick_access_pixmap,
+    MenuCustomizeDialog,
+    render_menu_item_pixmap,
 )
 
 SCRATCH_DIR = ROOT / "_verify"
@@ -556,36 +555,16 @@ class CompanionTests(unittest.TestCase):
         reactor.set_enabled(False)
         reactor.stop()
 
-    def test_quick_access_panel_and_config_dialog(self) -> None:
+    def test_menu_customize_dialog_and_icons(self) -> None:
         self.assertEqual(
-            normalize_quick_access_items(["wave", "invalid_id", "wave", "notes"]),
-            ["wave", "notes"],
+            normalize_menu_items(["animations", "invalid_id", "animations", "notes"]),
+            ["animations", "notes"],
         )
-        self.assertEqual(normalize_quick_access_items([]), [])
+        self.assertEqual(normalize_menu_items([]), [])
 
-        panel = QuickAccessPanel()
-        panel.set_items(["wave", "music", "notes"])
-        self.assertEqual(panel.item_ids(), ["wave", "music", "notes"])
-        self.assertIn("music", panel._buttons)
-        self.assertTrue(panel._buttons["music"].isCheckable())
-
-        panel.sync_states({"music": True}, {"wave": True, "music": True, "notes": True})
-        self.assertTrue(panel._buttons["music"].isChecked())
-
-        triggered: list[str] = []
-        panel.action_triggered.connect(triggered.append)
-        panel._buttons["wave"].click()
-        self.assertEqual(triggered, ["wave"])
-
-        panel.show()
-        self.app.processEvents()
-        SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
-        panel.grab().save(str(SCRATCH_DIR / "quick_panel_verify.png"))
-        panel.close()
-
-        # Every catalog function renders a non-empty custom vector icon
-        for item in QUICK_ACCESS_ITEMS:
-            pm = render_quick_access_pixmap(item.id, 40)
+        # Every menu function renders a non-empty custom vector icon
+        for item in MENU_CUSTOM_ITEMS:
+            pm = render_menu_item_pixmap(item.id, 40)
             self.assertFalse(pm.isNull())
             img = pm.toImage()
             non_empty = any(
@@ -595,65 +574,68 @@ class CompanionTests(unittest.TestCase):
             )
             self.assertTrue(non_empty, f"Blank icon rendered for {item.id}")
 
-        dlg = QuickAccessConfigDialog(["wave", "notes"])
+        dlg = MenuCustomizeDialog(["animations", "notes"])
         emitted: list[list[str]] = []
         dlg.items_changed.connect(emitted.append)
-        self.assertEqual(dlg.selected_ids(), ["wave", "notes"])
-        self.assertEqual(len(dlg._tiles), len(QUICK_ACCESS_ITEMS))
+        self.assertEqual(dlg.selected_ids(), ["animations", "notes"])
+        self.assertEqual(len(dlg._tiles), len(MENU_CUSTOM_ITEMS))
 
         # Toggling square tiles updates live without closing the dialog
         dlg.set_item_selected("music", True)
         self.assertTrue(dlg._tiles["music"].is_selected())
         self.assertFalse(dlg.result())
-        self.assertEqual(emitted[-1], ["wave", "notes", "music"])
+        self.assertEqual(emitted[-1], ["animations", "music", "notes"])
 
         dlg.btn_clear.click()
         self.assertEqual(dlg.selected_ids(), [])
         self.assertEqual(emitted[-1], [])
 
         dlg.btn_reset.click()
-        self.assertEqual(dlg.selected_ids(), DEFAULT_QUICK_ACCESS_IDS)
-        self.assertEqual(emitted[-1], DEFAULT_QUICK_ACCESS_IDS)
+        self.assertEqual(dlg.selected_ids(), DEFAULT_MENU_ITEM_IDS)
+        self.assertEqual(emitted[-1], DEFAULT_MENU_ITEM_IDS)
 
         dlg.show()
         self.app.processEvents()
-        dlg.grab().save(str(SCRATCH_DIR / "quick_config_verify.png"))
+        SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
+        dlg.grab().save(str(SCRATCH_DIR / "menu_customize_verify.png"))
         dlg.close()
 
-    def test_quick_access_window_integration(self) -> None:
+    def test_context_menu_customization_integration(self) -> None:
+        from PySide6.QtWidgets import QMenu
+
         cfg_file = ROOT / "settings.json"
         backup = cfg_file.read_text(encoding="utf-8") if cfg_file.exists() else None
         try:
             win = CompanionWindow(character_mode="2d")
             self.app.processEvents()
-            self.assertTrue(win.quick_panel.isVisible())
-            self.assertEqual(win.quick_panel.item_ids(), win.settings.quick_access_items)
+            self.assertFalse(hasattr(win, "quick_panel"))
 
-            # Quick action toggles music reaction and syncs button state
-            prev_music = win.settings.enable_music_reaction
-            win._on_quick_action("music")
-            self.assertEqual(win.settings.enable_music_reaction, not prev_music)
-            if "music" in win.quick_panel._buttons:
-                self.assertEqual(win.quick_panel._buttons["music"].isChecked(), not prev_music)
+            # Default menu shows standard sections + customize + quit
+            menu_full = QMenu(win)
+            win._populate_menu(menu_full)
+            titles_full = [act.text() for act in menu_full.actions() if act.text()]
+            self.assertIn("Анимации", titles_full)
+            self.assertIn("Быстрые заметки...", titles_full)
+            self.assertIn("Настроить меню...", titles_full)
+            self.assertIn("Выход", titles_full)
 
-            # Quick action toggles dance loop
-            win._on_quick_action("dance_loop")
-            self.assertEqual(win.animator._loop_action, "dance")
-            win._on_quick_action("dance_loop")
-            self.assertIsNone(win.animator._loop_action)
+            # Filtering menu hides removed items without leaving stray separators
+            win.settings.menu_items = ["animations", "notes"]
+            menu_filtered = QMenu(win)
+            win._populate_menu(menu_filtered)
+            actions_filtered = menu_filtered.actions()
+            titles_filtered = [act.text() for act in actions_filtered if act.text()]
+            self.assertEqual(titles_filtered, ["Анимации", "Быстрые заметки...", "Настроить меню...", "Выход"])
+            self.assertFalse(actions_filtered[0].isSeparator())
+            self.assertFalse(actions_filtered[-1].isSeparator())
 
-            # Hide and re-show quick panel
-            win._toggle_quick_panel(False)
-            self.assertFalse(win.quick_panel.isVisible())
-            win._toggle_quick_panel(True)
-            self.assertTrue(win.quick_panel.isVisible())
-
-            # Context menu includes quick access submenu
-            from PySide6.QtWidgets import QMenu
-            menu = QMenu(win)
-            win._populate_menu(menu)
-            titles = [act.text() for act in menu.actions() if act.text()]
-            self.assertIn("Панель быстрого доступа", titles)
+            # Empty selection still keeps "Настроить меню..." and "Выход" with no separators
+            win.settings.menu_items = []
+            menu_min = QMenu(win)
+            win._populate_menu(menu_min)
+            actions_min = menu_min.actions()
+            self.assertEqual([act.text() for act in actions_min], ["Настроить меню...", "Выход"])
+            self.assertFalse(any(act.isSeparator() for act in actions_min))
 
             win.tray.hide()
             win.close()

@@ -25,13 +25,7 @@ from .personality import (
 from .physics import CompanionAnimator
 from .renderer_3d import Character3DRenderer
 from .rig_renderer import CharacterRigRenderer
-from .widgets import (
-    CustomTimerDialog,
-    QuickAccessConfigDialog,
-    QuickAccessPanel,
-    QuickNotesDialog,
-    SpeechBubble,
-)
+from .widgets import CustomTimerDialog, MenuCustomizeDialog, QuickNotesDialog, SpeechBubble
 
 
 MENU_QSS = """
@@ -75,11 +69,6 @@ class CompanionWindow(QWidget):
         self.animator.set_forced_mood(self.settings.forced_mood)
 
         self.bubble = SpeechBubble()
-        self.quick_panel = QuickAccessPanel()
-        self.quick_panel.action_triggered.connect(self._on_quick_action)
-        self.quick_panel.configure_requested.connect(self._open_quick_access_config)
-        self.quick_panel.hide_requested.connect(lambda: self._toggle_quick_panel(False))
-        self.quick_panel.set_items(self.settings.quick_access_items)
 
         # Auto-pick comfortable scale on first run (~47% of screen height)
         screen = QGuiApplication.primaryScreen()
@@ -149,10 +138,6 @@ class CompanionWindow(QWidget):
         self._frame_timer.start(16)
 
         self.show()
-        self._sync_quick_panel_states()
-        if self.settings.show_quick_panel:
-            self._update_quick_panel_position()
-            self.quick_panel.show()
         if self.settings.enable_bubbles:
             QTimer.singleShot(650, self._greet_with_wave)
 
@@ -173,7 +158,6 @@ class CompanionWindow(QWidget):
 
     def _toggle_dance_loop(self, checked: bool) -> None:
         self.animator.set_loop_action("dance" if checked else None)
-        self._sync_quick_panel_states()
         if checked:
             self._say("Включаем танцевальный режим Neo Patisserie!", mood="happy", duration=3.2, blush=True)
         else:
@@ -201,20 +185,13 @@ class CompanionWindow(QWidget):
         self._sync_window_size()
         self._clamp_to_screens()
         self._update_bubble_position()
-        self._update_quick_panel_position()
-        self._sync_quick_panel_states()
         msg = "Переключилась на 3D-модель!" if self._is_3d else "Переключилась на 2D-персонажа!"
         self._say(msg, mood="happy", duration=3.0, blush=True)
-
-    def _set_auto_spin_3d(self, enabled: bool) -> None:
-        self._auto_spin_3d = bool(enabled)
-        self._sync_quick_panel_states()
 
     def _reset_3d_yaw(self) -> None:
         self._auto_spin_3d = False
         self.settings.model_yaw_deg = -10.5
         save_settings(self.settings)
-        self._sync_quick_panel_states()
         self._say("Возвращаюсь в обычный ракурс!", mood="wink", duration=2.4)
 
     def _apply_window_flags(self, initial: bool = False) -> None:
@@ -228,7 +205,6 @@ class CompanionWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, self.settings.click_through)
         self.setMouseTracking(True)
         self.bubble.set_always_on_top(self.settings.always_on_top)
-        self.quick_panel.set_always_on_top(self.settings.always_on_top)
         if not initial:
             self.show()
 
@@ -263,8 +239,6 @@ class CompanionWindow(QWidget):
         if save:
             save_settings(self.settings)
         self._update_bubble_position()
-        self._update_quick_panel_position()
-        self._update_quick_panel_position()
 
     def _head_anchor_canvas(self) -> QPointF:
         if self._is_3d:
@@ -285,42 +259,6 @@ class CompanionWindow(QWidget):
     def _update_bubble_position(self) -> None:
         if self.bubble.isVisible():
             self.bubble.reposition(self._head_anchor_global(), self.width())
-
-    def _update_quick_panel_position(self) -> None:
-        if not self.settings.show_quick_panel or not self.isVisible():
-            return
-        feet_y_global = self.y() + int(round(self.renderer.feet_anchor.y() * self.settings.scale))
-        self.quick_panel.reposition(self.frameGeometry(), feet_y_global)
-
-    def _sync_quick_panel_states(self) -> None:
-        checked_map = {
-            "dance_loop": self.animator._loop_action == "dance",
-            "music": self.settings.enable_music_reaction,
-            "bubbles": self.settings.enable_bubbles,
-            "track_cursor": self.settings.track_cursor,
-            "always_on_top": self.settings.always_on_top,
-            "lock_position": self.settings.lock_position,
-            "auto_spin_3d": self._is_3d and self._auto_spin_3d,
-        }
-        enabled_map = {
-            "auto_spin_3d": self._is_3d,
-            "mode_switch": self._is_3d or MODEL_3D_PATH.exists(),
-        }
-        tooltip_overrides = {
-            "mode_switch": (
-                "Переключиться на 2D-персонажа"
-                if self._is_3d
-                else ("Переключиться на 3D-модель" if MODEL_3D_PATH.exists() else "3D-модель не найдена")
-            ),
-            "auto_spin_3d": (
-                "Авто-вращение 3D\nПлавный поворот 3D-модели 360°"
-                if self._is_3d
-                else "Авто-вращение 3D\n(доступно только в 3D-режиме)"
-            ),
-        }
-        if self._reminder_timer.isActive():
-            tooltip_overrides["timer_custom"] = f"Свой таймер\nАктивен: «{self._reminder_label}»"
-        self.quick_panel.sync_states(checked_map, enabled_map, tooltip_overrides)
 
     def _say(self, text: str, mood: str | None = None, duration: float = 4.2, blush: bool = False) -> None:
         if mood:
@@ -460,8 +398,7 @@ class CompanionWindow(QWidget):
         if self._orbiting:
             if not self._orbit_started_moved and (gpos - self._orbit_press_global).manhattanLength() >= 5:
                 self._orbit_started_moved = True
-                if self._auto_spin_3d:
-                    self._set_auto_spin_3d(False)
+                self._auto_spin_3d = False
             if self._orbit_started_moved:
                 dx = gpos.x() - self._orbit_last_x
                 self._orbit_last_x = gpos.x()
@@ -493,7 +430,6 @@ class CompanionWindow(QWidget):
 
                 self.move(gpos - self._drag_offset)
                 self._update_bubble_position()
-                self._update_quick_panel_position()
             return
 
         # Hover headpat detection (moving mouse across head without clicking!)
@@ -548,7 +484,6 @@ class CompanionWindow(QWidget):
             self.settings.pos_y = self.y()
             save_settings(self.settings)
             self._update_bubble_position()
-            self._update_quick_panel_position()
             if random.random() < 0.45:
                 self._say(random.choice(DRAG_LAND_LINES), mood="happy", duration=2.4)
         else:
@@ -605,14 +540,12 @@ class CompanionWindow(QWidget):
         self.settings.pos_y = self.y()
         save_settings(self.settings)
         self._update_bubble_position()
-        self._update_quick_panel_position()
 
     def _start_timer(self, minutes: int, label: str) -> None:
         self._reminder_label = label
         self._reminder_timer.start(minutes * 60 * 1000)
         hpt = self._head_anchor_canvas()
         self.animator.spawn_burst("sparkle", hpt.x(), hpt.y() + 55.0, count=5)
-        self._sync_quick_panel_states()
         self._say(f"Поставила таймер на {minutes} мин: «{label}»!", mood="wink", duration=3.8)
 
     def _on_reminder_fired(self) -> None:
@@ -626,7 +559,6 @@ class CompanionWindow(QWidget):
         self.animator.spawn_burst("sparkle", hpt.x(), hpt.y() + 55.0, count=8)
         self.animator.spawn_burst("heart", hpt.x(), hpt.y() + 80.0, count=5)
         self.animator.trigger_action("jump", duration=0.85)
-        self._sync_quick_panel_states()
         self._say(f"Дзынь! {self._reminder_label}", mood="happy", duration=7.0, blush=True)
 
     def _open_custom_timer(self) -> None:
@@ -647,23 +579,29 @@ class CompanionWindow(QWidget):
 
     def _populate_menu(self, menu: QMenu) -> None:
         menu.setStyleSheet(MENU_QSS)
+        visible = set(self.settings.menu_items)
+
+        def _ensure_sep() -> None:
+            if menu.actions() and not menu.actions()[-1].isSeparator():
+                menu.addSeparator()
 
         # Character mode submenu (2D rig vs 3D OpenGL model)
-        mode_menu = menu.addMenu("Модель персонажа")
-        mode_group = QActionGroup(mode_menu)
-        mode_group.setExclusive(True)
-        for mkey, mlabel, enabled in [
-            ("2d", "2D Персонаж (оригинал)", True),
-            ("3d", "3D Модель (OpenGL)", MODEL_3D_PATH.exists()),
-        ]:
-            m_act = QAction(mlabel, mode_menu, checkable=True)
-            m_act.setEnabled(enabled)
-            m_act.setChecked((self._is_3d and mkey == "3d") or (not self._is_3d and mkey == "2d"))
-            m_act.triggered.connect(lambda _chk, k=mkey: self._switch_character_mode(k))
-            mode_group.addAction(m_act)
-            mode_menu.addAction(m_act)
+        if "character_mode" in visible:
+            mode_menu = menu.addMenu("Модель персонажа")
+            mode_group = QActionGroup(mode_menu)
+            mode_group.setExclusive(True)
+            for mkey, mlabel, enabled in [
+                ("2d", "2D Персонаж (оригинал)", True),
+                ("3d", "3D Модель (OpenGL)", MODEL_3D_PATH.exists()),
+            ]:
+                m_act = QAction(mlabel, mode_menu, checkable=True)
+                m_act.setEnabled(enabled)
+                m_act.setChecked((self._is_3d and mkey == "3d") or (not self._is_3d and mkey == "2d"))
+                m_act.triggered.connect(lambda _chk, k=mkey: self._switch_character_mode(k))
+                mode_group.addAction(m_act)
+                mode_menu.addAction(m_act)
 
-        if self._is_3d:
+        if self._is_3d and "camera_3d" in visible:
             cam_menu = menu.addMenu("3D-ракурс")
             act_front = QAction("Спереди (сбросить угол)", cam_menu)
             act_front.triggered.connect(self._reset_3d_yaw)
@@ -671,7 +609,7 @@ class CompanionWindow(QWidget):
 
             act_spin = QAction("Плавное авто-вращение 360°", cam_menu, checkable=True)
             act_spin.setChecked(self._auto_spin_3d)
-            act_spin.triggered.connect(self._set_auto_spin_3d)
+            act_spin.triggered.connect(lambda chk: setattr(self, "_auto_spin_3d", bool(chk)))
             cam_menu.addAction(act_spin)
 
             cam_menu.addSeparator()
@@ -680,180 +618,188 @@ class CompanionWindow(QWidget):
             act_bones.triggered.connect(lambda chk: setattr(self.renderer, "show_bones", bool(chk)))
             cam_menu.addAction(act_bones)
 
-        menu.addSeparator()
+        if any(k in visible for k in ("animations", "music", "mood", "timer", "notes")):
+            _ensure_sep()
 
         # Animations submenu
-        anim_menu = menu.addMenu("Анимации")
-        for akey, alabel in [
-            ("wave", "Помахать рукой"),
-            ("cheer", "Ура! (подбодрить)"),
-            ("bow", "Поклониться"),
-            ("jump", "Подпрыгнуть"),
-            ("twirl", "Покружиться 360°"),
-            ("dance", "Станцевать"),
-            ("nod", "Кивать под музыку"),
-            ("peek", "Любопытный наклон"),
-        ]:
-            a_act = QAction(alabel, anim_menu)
-            a_act.triggered.connect(lambda _chk, k=akey: self._play_action(k))
-            anim_menu.addAction(a_act)
-        anim_menu.addSeparator()
-        vrma_menu = anim_menu.addMenu("VRMA Пак (VRoid)")
-        for vkey, vlabel in [
-            ("vrma_greeting", "Приветствие (машет)"),
-            ("vrma_show", "Показ в полный рост"),
-            ("vrma_peace", "Знак мира"),
-            ("vrma_shoot", "Выстрел (поза)"),
-            ("vrma_spin", "Кружение"),
-            ("vrma_model", "Модельная поза"),
-            ("vrma_squat", "Приседание"),
-        ]:
-            v_act = QAction(vlabel, vrma_menu)
-            v_act.triggered.connect(lambda _chk, k=vkey: self._play_action(k))
-            vrma_menu.addAction(v_act)
-        anim_menu.addSeparator()
-        act_dance_loop = QAction("Постоянный танец", anim_menu, checkable=True)
-        act_dance_loop.setChecked(self.animator._loop_action == "dance")
-        act_dance_loop.triggered.connect(self._toggle_dance_loop)
-        anim_menu.addAction(act_dance_loop)
+        if "animations" in visible:
+            anim_menu = menu.addMenu("Анимации")
+            for akey, alabel in [
+                ("wave", "Помахать рукой"),
+                ("cheer", "Ура! (подбодрить)"),
+                ("bow", "Поклониться"),
+                ("jump", "Подпрыгнуть"),
+                ("twirl", "Покружиться 360°"),
+                ("dance", "Станцевать"),
+                ("nod", "Кивать под музыку"),
+                ("peek", "Любопытный наклон"),
+            ]:
+                a_act = QAction(alabel, anim_menu)
+                a_act.triggered.connect(lambda _chk, k=akey: self._play_action(k))
+                anim_menu.addAction(a_act)
+            anim_menu.addSeparator()
+            vrma_menu = anim_menu.addMenu("VRMA Пак (VRoid)")
+            for vkey, vlabel in [
+                ("vrma_greeting", "Приветствие (машет)"),
+                ("vrma_show", "Показ в полный рост"),
+                ("vrma_peace", "Знак мира"),
+                ("vrma_shoot", "Выстрел (поза)"),
+                ("vrma_spin", "Кружение"),
+                ("vrma_model", "Модельная поза"),
+                ("vrma_squat", "Приседание"),
+            ]:
+                v_act = QAction(vlabel, vrma_menu)
+                v_act.triggered.connect(lambda _chk, k=vkey: self._play_action(k))
+                vrma_menu.addAction(v_act)
+            anim_menu.addSeparator()
+            act_dance_loop = QAction("Постоянный танец", anim_menu, checkable=True)
+            act_dance_loop.setChecked(self.animator._loop_action == "dance")
+            act_dance_loop.triggered.connect(self._toggle_dance_loop)
+            anim_menu.addAction(act_dance_loop)
 
         # Music reactivity submenu
-        music_menu = menu.addMenu("Реакция на музыку")
-        act_music = QAction("Реагировать на звук ПК", music_menu, checkable=True)
-        act_music.setChecked(self.settings.enable_music_reaction)
-        act_music.triggered.connect(self._toggle_music_reaction)
-        music_menu.addAction(act_music)
+        if "music" in visible:
+            music_menu = menu.addMenu("Реакция на музыку")
+            act_music = QAction("Реагировать на звук ПК", music_menu, checkable=True)
+            act_music.setChecked(self.settings.enable_music_reaction)
+            act_music.triggered.connect(self._toggle_music_reaction)
+            music_menu.addAction(act_music)
 
-        if self.settings.enable_music_reaction:
-            status_txt = "Статус: играет ритм ♪" if self._music_was_active else "Статус: ожидание звука"
-            act_mstat = QAction(status_txt, music_menu)
-            act_mstat.setEnabled(False)
-            music_menu.addAction(act_mstat)
+            if self.settings.enable_music_reaction:
+                status_txt = "Статус: играет ритм ♪" if self._music_was_active else "Статус: ожидание звука"
+                act_mstat = QAction(status_txt, music_menu)
+                act_mstat.setEnabled(False)
+                music_menu.addAction(act_mstat)
 
-        music_menu.addSeparator()
-        style_group = QActionGroup(music_menu)
-        style_group.setExclusive(True)
-        for skey, slabel in [
-            ("auto", "Авто (кивает / танцует от ритма)"),
-            ("nod", "Только кивать головой"),
-            ("dance", "Активный танец под бит"),
-        ]:
-            s_act = QAction(slabel, music_menu, checkable=True)
-            s_act.setChecked(self.settings.music_style == skey)
-            s_act.triggered.connect(lambda _chk, k=skey: self._set_music_style(k))
-            style_group.addAction(s_act)
-            music_menu.addAction(s_act)
+            music_menu.addSeparator()
+            style_group = QActionGroup(music_menu)
+            style_group.setExclusive(True)
+            for skey, slabel in [
+                ("auto", "Авто (кивает / танцует от ритма)"),
+                ("nod", "Только кивать головой"),
+                ("dance", "Активный танец под бит"),
+            ]:
+                s_act = QAction(slabel, music_menu, checkable=True)
+                s_act.setChecked(self.settings.music_style == skey)
+                s_act.triggered.connect(lambda _chk, k=skey: self._set_music_style(k))
+                style_group.addAction(s_act)
+                music_menu.addAction(s_act)
 
-        music_menu.addSeparator()
-        sens_group = QActionGroup(music_menu)
-        sens_group.setExclusive(True)
-        for sval, slabel in [
-            (0.6, "Чувствительность: низкая"),
-            (1.0, "Чувствительность: обычная"),
-            (1.6, "Чувствительность: высокая"),
-        ]:
-            sv_act = QAction(slabel, music_menu, checkable=True)
-            sv_act.setChecked(abs(self.settings.music_sensitivity - sval) < 0.15)
-            sv_act.triggered.connect(lambda _chk, v=sval: self._set_music_sensitivity(v))
-            sens_group.addAction(sv_act)
-            music_menu.addAction(sv_act)
+            music_menu.addSeparator()
+            sens_group = QActionGroup(music_menu)
+            sens_group.setExclusive(True)
+            for sval, slabel in [
+                (0.6, "Чувствительность: низкая"),
+                (1.0, "Чувствительность: обычная"),
+                (1.6, "Чувствительность: высокая"),
+            ]:
+                sv_act = QAction(slabel, music_menu, checkable=True)
+                sv_act.setChecked(abs(self.settings.music_sensitivity - sval) < 0.15)
+                sv_act.triggered.connect(lambda _chk, v=sval: self._set_music_sensitivity(v))
+                sens_group.addAction(sv_act)
+                music_menu.addAction(sv_act)
 
         # Mood submenu
-        mood_menu = menu.addMenu("Настроение")
-        mood_group = QActionGroup(mood_menu)
-        mood_group.setExclusive(True)
-        for key, label in [
-            ("auto", "Авто (живое поведение)"),
-            ("neutral", "Спокойная"),
-            ("happy", "Радостная (^ ^)"),
-            ("wink", "Подмигивает"),
-            ("sleepy", "Сонная"),
-        ]:
-            act = QAction(label, mood_menu, checkable=True)
-            act.setChecked(self.settings.forced_mood == key)
-            act.triggered.connect(lambda _chk, k=key: self._set_mood(k))
-            mood_group.addAction(act)
-            mood_menu.addAction(act)
+        if "mood" in visible:
+            mood_menu = menu.addMenu("Настроение")
+            mood_group = QActionGroup(mood_menu)
+            mood_group.setExclusive(True)
+            for key, label in [
+                ("auto", "Авто (живое поведение)"),
+                ("neutral", "Спокойная"),
+                ("happy", "Радостная (^ ^)"),
+                ("wink", "Подмигивает"),
+                ("sleepy", "Сонная"),
+            ]:
+                act = QAction(label, mood_menu, checkable=True)
+                act.setChecked(self.settings.forced_mood == key)
+                act.triggered.connect(lambda _chk, k=key: self._set_mood(k))
+                mood_group.addAction(act)
+                mood_menu.addAction(act)
 
         # Timer submenu
-        timer_menu = menu.addMenu("Таймер / Напоминание")
-        for mins, title in [
-            (5, "Перерыв (5 мин)"),
-            (25, "Pomodoro (25 мин)"),
-            (45, "Выпить воды (45 мин)"),
-        ]:
-            a = QAction(title, timer_menu)
-            a.triggered.connect(lambda _chk, m=mins, t=title: self._start_timer(m, t))
-            timer_menu.addAction(a)
-        timer_custom = QAction("Свой таймер...", timer_menu)
-        timer_custom.triggered.connect(self._open_custom_timer)
-        timer_menu.addAction(timer_custom)
-        if self._reminder_timer.isActive():
-            timer_menu.addSeparator()
-            cancel_t = QAction(f"Отменить («{self._reminder_label}»)", timer_menu)
-            cancel_t.triggered.connect(self._cancel_timer)
-            timer_menu.addAction(cancel_t)
+        if "timer" in visible:
+            timer_menu = menu.addMenu("Таймер / Напоминание")
+            for mins, title in [
+                (5, "Перерыв (5 мин)"),
+                (25, "Pomodoro (25 мин)"),
+                (45, "Выпить воды (45 мин)"),
+            ]:
+                a = QAction(title, timer_menu)
+                a.triggered.connect(lambda _chk, m=mins, t=title: self._start_timer(m, t))
+                timer_menu.addAction(a)
+            timer_custom = QAction("Свой таймер...", timer_menu)
+            timer_custom.triggered.connect(self._open_custom_timer)
+            timer_menu.addAction(timer_custom)
+            if self._reminder_timer.isActive():
+                timer_menu.addSeparator()
+                cancel_t = QAction(f"Отменить («{self._reminder_label}»)", timer_menu)
+                cancel_t.triggered.connect(self._cancel_timer)
+                timer_menu.addAction(cancel_t)
 
-        act_notes = QAction("Быстрые заметки...", menu)
-        act_notes.triggered.connect(self._open_notes)
-        menu.addAction(act_notes)
+        if "notes" in visible:
+            act_notes = QAction("Быстрые заметки...", menu)
+            act_notes.triggered.connect(self._open_notes)
+            menu.addAction(act_notes)
 
-        quick_menu = menu.addMenu("Панель быстрого доступа")
-        act_quick_vis = QAction("Показывать мини-панель", quick_menu, checkable=True)
-        act_quick_vis.setChecked(self.settings.show_quick_panel)
-        act_quick_vis.triggered.connect(self._toggle_quick_panel)
-        quick_menu.addAction(act_quick_vis)
-
-        act_quick_cfg = QAction("Настроить функции панели...", quick_menu)
-        act_quick_cfg.triggered.connect(self._open_quick_access_config)
-        quick_menu.addAction(act_quick_cfg)
-
-        menu.addSeparator()
+        if any(k in visible for k in ("size", "behavior")):
+            _ensure_sep()
 
         # Size submenu
-        size_menu = menu.addMenu("Размер")
-        for sc, label in [
-            (0.34, "Маленькая (34%)"),
-            (0.46, "Средняя (46%)"),
-            (0.60, "Крупная (60%)"),
-            (0.76, "Огромная (76%)"),
-        ]:
-            sa = QAction(label, size_menu, checkable=True)
-            sa.setChecked(abs(self.settings.scale - sc) < 0.04)
-            sa.triggered.connect(lambda _chk, v=sc: self._set_scale(v))
-            size_menu.addAction(sa)
+        if "size" in visible:
+            size_menu = menu.addMenu("Размер")
+            for sc, label in [
+                (0.34, "Маленькая (34%)"),
+                (0.46, "Средняя (46%)"),
+                (0.60, "Крупная (60%)"),
+                (0.76, "Огромная (76%)"),
+            ]:
+                sa = QAction(label, size_menu, checkable=True)
+                sa.setChecked(abs(self.settings.scale - sc) < 0.04)
+                sa.triggered.connect(lambda _chk, v=sc: self._set_scale(v))
+                size_menu.addAction(sa)
 
         # Behavior submenu
-        beh_menu = menu.addMenu("Поведение")
-        self._add_toggle(beh_menu, "Следить глазами за курсором", "track_cursor")
-        self._add_toggle(beh_menu, "Облачка с фразами", "enable_bubbles")
-        self._add_toggle(beh_menu, "Дремать при бездействии", "enable_idle_sleep")
-        self._add_toggle(beh_menu, "Звук таймера", "enable_sounds")
-        beh_menu.addSeparator()
-        act_top = QAction("Поверх всех окон", beh_menu, checkable=True)
-        act_top.setChecked(self.settings.always_on_top)
-        act_top.triggered.connect(self._toggle_always_on_top)
-        beh_menu.addAction(act_top)
+        if "behavior" in visible:
+            beh_menu = menu.addMenu("Поведение")
+            self._add_toggle(beh_menu, "Следить глазами за курсором", "track_cursor")
+            self._add_toggle(beh_menu, "Облачка с фразами", "enable_bubbles")
+            self._add_toggle(beh_menu, "Дремать при бездействии", "enable_idle_sleep")
+            self._add_toggle(beh_menu, "Звук таймера", "enable_sounds")
+            beh_menu.addSeparator()
+            act_top = QAction("Поверх всех окон", beh_menu, checkable=True)
+            act_top.setChecked(self.settings.always_on_top)
+            act_top.triggered.connect(self._toggle_always_on_top)
+            beh_menu.addAction(act_top)
 
-        act_lock = QAction("Закрепить позицию", beh_menu, checkable=True)
-        act_lock.setChecked(self.settings.lock_position)
-        act_lock.triggered.connect(lambda chk: self._set_flag("lock_position", chk))
-        beh_menu.addAction(act_lock)
+            act_lock = QAction("Закрепить позицию", beh_menu, checkable=True)
+            act_lock.setChecked(self.settings.lock_position)
+            act_lock.triggered.connect(lambda chk: self._set_flag("lock_position", chk))
+            beh_menu.addAction(act_lock)
 
-        act_ct = QAction("Клик-сквозь (не перехватывать мышь)", beh_menu, checkable=True)
-        act_ct.setChecked(self.settings.click_through)
-        act_ct.triggered.connect(self._toggle_click_through)
-        beh_menu.addAction(act_ct)
+            act_ct = QAction("Клик-сквозь (не перехватывать мышь)", beh_menu, checkable=True)
+            act_ct.setChecked(self.settings.click_through)
+            act_ct.triggered.connect(self._toggle_click_through)
+            beh_menu.addAction(act_ct)
 
-        menu.addSeparator()
+        if any(k in visible for k in ("reset_pos", "hide_to_tray")):
+            _ensure_sep()
 
-        act_reset = QAction("Вернуть в угол экрана", menu)
-        act_reset.triggered.connect(lambda: self.reset_position(save=True))
-        menu.addAction(act_reset)
+        if "reset_pos" in visible:
+            act_reset = QAction("Вернуть в угол экрана", menu)
+            act_reset.triggered.connect(lambda: self.reset_position(save=True))
+            menu.addAction(act_reset)
 
-        act_vis = QAction("Скрыть в трей" if self.isVisible() else "Показать на экране", menu)
-        act_vis.triggered.connect(self._toggle_visible)
-        menu.addAction(act_vis)
+        if "hide_to_tray" in visible:
+            act_vis = QAction("Скрыть в трей" if self.isVisible() else "Показать на экране", menu)
+            act_vis.triggered.connect(self._toggle_visible)
+            menu.addAction(act_vis)
+
+        _ensure_sep()
+
+        act_cfg_menu = QAction("Настроить меню...", menu)
+        act_cfg_menu.triggered.connect(self._open_menu_customize)
+        menu.addAction(act_cfg_menu)
 
         act_quit = QAction("Выход", menu)
         act_quit.triggered.connect(self._quit_app)
@@ -868,83 +814,21 @@ class CompanionWindow(QWidget):
     def _set_flag(self, attr: str, value: bool) -> None:
         setattr(self.settings, attr, value)
         save_settings(self.settings)
-        self._sync_quick_panel_states()
 
-    def _toggle_quick_panel(self, checked: bool) -> None:
-        self.settings.show_quick_panel = bool(checked)
-        save_settings(self.settings)
-        if self.settings.show_quick_panel and self.isVisible():
-            self._update_quick_panel_position()
-            self._sync_quick_panel_states()
-            self.quick_panel.show()
-        else:
-            self.quick_panel.hide()
-
-    def _open_quick_access_config(self) -> None:
-        dlg = QuickAccessConfigDialog(self.settings.quick_access_items)
+    def _open_menu_customize(self) -> None:
+        dlg = MenuCustomizeDialog(self.settings.menu_items)
 
         def on_changed(new_ids: list[str]) -> None:
-            self.settings.quick_access_items = list(new_ids)
+            self.settings.menu_items = list(new_ids)
             save_settings(self.settings)
-            self.quick_panel.set_items(self.settings.quick_access_items)
-            self._sync_quick_panel_states()
-            if self.settings.show_quick_panel and self.isVisible():
-                self._update_quick_panel_position()
-                self.quick_panel.show()
 
         dlg.items_changed.connect(on_changed)
         dlg.exec()
-
-    def _on_quick_action(self, action_id: str) -> None:
-        self._last_activity_time = time.monotonic()
-        if action_id in ("wave", "cheer", "jump", "twirl", "vrma_peace"):
-            self._play_action(action_id)
-        elif action_id == "dance_loop":
-            self._toggle_dance_loop(self.animator._loop_action != "dance")
-        elif action_id == "notes":
-            self._open_notes()
-        elif action_id == "timer_custom":
-            self._open_custom_timer()
-        elif action_id == "timer_25":
-            self._start_timer(25, "Pomodoro (25 мин)")
-        elif action_id == "music":
-            self._toggle_music_reaction(not self.settings.enable_music_reaction)
-        elif action_id == "mood_cycle":
-            order = ("auto", "happy", "wink", "sleepy")
-            cur = self.settings.forced_mood if self.settings.forced_mood in order else "auto"
-            nxt = order[(order.index(cur) + 1) % len(order)]
-            self._set_mood(nxt)
-            mood_names = {
-                "auto": "Авто",
-                "happy": "Радостная",
-                "wink": "Подмигивает",
-                "sleepy": "Сонная",
-            }
-            self._say(f"Настроение: {mood_names[nxt]}", duration=2.2)
-        elif action_id == "bubbles":
-            self._set_flag("enable_bubbles", not self.settings.enable_bubbles)
-        elif action_id == "track_cursor":
-            self._set_flag("track_cursor", not self.settings.track_cursor)
-        elif action_id == "always_on_top":
-            self._toggle_always_on_top(not self.settings.always_on_top)
-        elif action_id == "lock_position":
-            self._set_flag("lock_position", not self.settings.lock_position)
-        elif action_id == "mode_switch":
-            self._switch_character_mode("2d" if self._is_3d else "3d")
-        elif action_id == "auto_spin_3d":
-            if self._is_3d:
-                self._set_auto_spin_3d(not self._auto_spin_3d)
-        elif action_id == "reset_pos":
-            self.reset_position(save=True)
-        elif action_id == "hide_to_tray":
-            self._toggle_visible()
-        self._sync_quick_panel_states()
 
     def _toggle_music_reaction(self, checked: bool) -> None:
         self.settings.enable_music_reaction = bool(checked)
         save_settings(self.settings)
         self.music_reactor.set_enabled(bool(checked))
-        self._sync_quick_panel_states()
         if not checked:
             self._music_was_active = False
             self._say("Отключила реакцию на музыку~", duration=2.4)
@@ -970,14 +854,12 @@ class CompanionWindow(QWidget):
 
     def _cancel_timer(self) -> None:
         self._reminder_timer.stop()
-        self._sync_quick_panel_states()
         self._say("Таймер отменён!", duration=2.5)
 
     def _toggle_always_on_top(self, checked: bool) -> None:
         self.settings.always_on_top = checked
         save_settings(self.settings)
         self._apply_window_flags()
-        self._sync_quick_panel_states()
 
     def _toggle_click_through(self, checked: bool) -> None:
         self.settings.click_through = checked
@@ -995,13 +877,8 @@ class CompanionWindow(QWidget):
         if self.isVisible():
             self.hide()
             self.bubble.hide()
-            self.quick_panel.hide()
         else:
             self.show()
-            if self.settings.show_quick_panel:
-                self._update_quick_panel_position()
-                self._sync_quick_panel_states()
-                self.quick_panel.show()
             self._say(pick_greeting(), mood="happy", duration=3.5)
 
     def _show_context_menu(self, global_pos: QPoint) -> None:
@@ -1029,9 +906,6 @@ class CompanionWindow(QWidget):
     def notify_already_running(self) -> None:
         if not self.isVisible():
             self.show()
-        if self.settings.show_quick_panel:
-            self._update_quick_panel_position()
-            self.quick_panel.show()
         self.raise_()
         self._say("Я уже тут, на экране!", mood="happy", duration=3.0)
 
@@ -1049,7 +923,6 @@ class CompanionWindow(QWidget):
         if hasattr(self.renderer, "cleanup"):
             self.renderer.cleanup()
         self.bubble.close()
-        self.quick_panel.close()
         super().closeEvent(event)
 
     def _quit_app(self) -> None:
@@ -1062,6 +935,5 @@ class CompanionWindow(QWidget):
         if hasattr(self.renderer, "cleanup"):
             self.renderer.cleanup()
         self.bubble.close()
-        self.quick_panel.close()
         self.tray.hide()
         QApplication.quit()

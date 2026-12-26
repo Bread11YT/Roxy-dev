@@ -12,7 +12,6 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     QRect,
     QRectF,
-    QSize,
     Qt,
     QTimer,
     Signal,
@@ -22,7 +21,6 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QGuiApplication,
-    QIcon,
     QPainter,
     QPainterPath,
     QPen,
@@ -36,12 +34,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMenu,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -49,11 +45,10 @@ from PySide6.QtWidgets import (
 from .config import (
     ASSETS_DIR,
     BASE_DIR,
-    DEFAULT_QUICK_ACCESS_IDS,
+    DEFAULT_MENU_ITEM_IDS,
+    MENU_CUSTOM_ITEMS,
     MODEL_3D_PATH,
-    QUICK_ACCESS_BY_ID,
-    QUICK_ACCESS_ITEMS,
-    normalize_quick_access_items,
+    normalize_menu_items,
 )
 
 
@@ -513,62 +508,6 @@ class CharacterSelectDialog(QDialog):
         self.accept()
 
 
-QUICK_PANEL_QSS = """
-QFrame#QuickPanelContainer {
-    background-color: rgba(27, 24, 22, 232);
-    border: 1.5px solid #E89A25;
-    border-radius: 12px;
-}
-QToolButton#QuickActionBtn {
-    background-color: #2A231D;
-    color: #FCE8C8;
-    border: 1px solid #6E522B;
-    border-radius: 8px;
-    padding: 0px;
-}
-QToolButton#QuickActionBtn:hover {
-    background-color: #3E3329;
-    border-color: #F5B449;
-}
-QToolButton#QuickActionBtn:checked {
-    background-color: #543A18;
-    color: #FFD17A;
-    border: 2px solid #FFD17A;
-}
-QToolButton#QuickActionBtn:disabled {
-    background-color: #211C18;
-    border-color: #423628;
-}
-QToolButton#QuickConfigBtn {
-    background-color: transparent;
-    color: #D9B77E;
-    border: 1px dashed #6E522B;
-    border-radius: 8px;
-    padding: 0px;
-}
-QToolButton#QuickConfigBtn:hover {
-    background-color: #352B22;
-    color: #FFD17A;
-    border: 1px solid #F5B449;
-}
-"""
-
-
-def _star_path(cx: float, cy: float, r_outer: float, r_inner: float, points: int = 4) -> QPainterPath:
-    path = QPainterPath()
-    for i in range(points * 2):
-        angle = -math.pi / 2 + i * math.pi / points
-        r = r_outer if i % 2 == 0 else r_inner
-        px = cx + r * math.cos(angle)
-        py = cy + r * math.sin(angle)
-        if i == 0:
-            path.moveTo(px, py)
-        else:
-            path.lineTo(px, py)
-    path.closeSubpath()
-    return path
-
-
 def _draw_iso_cube(painter: QPainter, cx: float, cy: float, r: float, stroke: QColor) -> None:
     top = QPolygonF([
         QPointF(cx, cy - r),
@@ -597,8 +536,8 @@ def _draw_iso_cube(painter: QPainter, cx: float, cy: float, r: float, stroke: QC
     painter.drawPolygon(right)
 
 
-def render_quick_access_pixmap(item_id: str, size: int = 44) -> QPixmap:
-    """Render a crisp Neo Patisserie vector illustration for a quick-access function."""
+def render_menu_item_pixmap(item_id: str, size: int = 44) -> QPixmap:
+    """Render a crisp Neo Patisserie vector illustration for a customizable menu item."""
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pm)
@@ -614,7 +553,25 @@ def render_quick_access_pixmap(item_id: str, size: int = 44) -> QPixmap:
     violet = QColor("#B497F7")
     ink = QColor("#1D1610")
 
-    if item_id == "wave":
+    if item_id == "character_mode":
+        painter.setPen(QPen(sky, 1.8))
+        painter.setBrush(QColor("#233040"))
+        painter.drawRoundedRect(QRectF(8, 11, 16, 16), 3.5, 3.5)
+        painter.setPen(cream)
+        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        painter.drawText(QRectF(8, 11, 16, 16), Qt.AlignmentFlag.AlignCenter, "2D")
+        _draw_iso_cube(painter, 27.5, 25.0, 10.2, ink)
+
+    elif item_id == "camera_3d":
+        _draw_iso_cube(painter, 22, 20.5, 9.5, ink)
+        painter.setPen(QPen(sky, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawArc(QRectF(7, 24, 30, 12), 165 * 16, 215 * 16)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(sky)
+        painter.drawPolygon(QPolygonF([QPointF(34, 28), QPointF(38, 33), QPointF(30, 34)]))
+
+    elif item_id == "animations":
         painter.setPen(QPen(ink, 1.4))
         painter.setBrush(amber)
         painter.drawRoundedRect(QRectF(14, 17, 15, 16), 7, 7)
@@ -634,67 +591,48 @@ def render_quick_access_pixmap(item_id: str, size: int = 44) -> QPixmap:
         painter.drawArc(QRectF(7, 8, 12, 12), 115 * 16, 65 * 16)
         painter.drawArc(QRectF(27, 8, 11, 11), 5 * 16, 65 * 16)
 
-    elif item_id == "cheer":
-        painter.setPen(QPen(ink, 1.2))
+    elif item_id == "mood":
+        painter.setPen(QPen(ink, 1.4))
         painter.setBrush(amber)
-        painter.drawPath(_star_path(21, 22, 12.5, 4.5, 4))
-        painter.setBrush(coral)
-        painter.drawPath(_star_path(34, 12, 5.5, 2.0, 4))
-        painter.setBrush(sky)
-        painter.drawPath(_star_path(10, 32, 4.8, 1.8, 4))
-
-    elif item_id == "jump":
-        painter.setPen(QPen(amber, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawLine(QPointF(22, 32), QPointF(22, 11))
-        painter.drawPolyline(QPolygonF([QPointF(14, 19), QPointF(22, 10), QPointF(30, 19)]))
-        painter.setPen(QPen(gold, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawArc(QRectF(10, 29, 24, 9), 190 * 16, 160 * 16)
+        painter.drawEllipse(QPointF(22, 22), 13.5, 13.5)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(coral)
-        painter.drawPath(_star_path(33, 13, 4.2, 1.6, 4))
-
-    elif item_id == "twirl":
-        painter.setPen(QPen(amber, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawEllipse(QPointF(14.5, 24), 2.8, 1.8)
+        painter.drawEllipse(QPointF(29.5, 24), 2.8, 1.8)
+        painter.setPen(QPen(ink, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawArc(QRectF(9, 9, 26, 26), 45 * 16, 295 * 16)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(gold)
-        arrow = QPolygonF([QPointF(32, 14), QPointF(37, 21), QPointF(28, 20)])
-        painter.drawPolygon(arrow)
-        painter.setBrush(cream)
-        painter.drawEllipse(QPointF(22, 22), 3.2, 3.2)
+        painter.drawArc(QRectF(14, 17, 5.5, 5), 10 * 16, 160 * 16)
+        painter.drawArc(QRectF(24.5, 17, 5.5, 5), 10 * 16, 160 * 16)
+        painter.drawArc(QRectF(16.5, 22, 11, 7.5), 200 * 16, 140 * 16)
 
-    elif item_id == "dance_loop":
-        painter.setPen(QPen(coral, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        ribbon = QPainterPath()
-        ribbon.moveTo(8, 29)
-        ribbon.cubicTo(14, 11, 23, 35, 34, 13)
-        painter.drawPath(ribbon)
+    elif item_id == "music":
+        painter.setPen(QPen(violet, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(QPointF(16, 29), QPointF(16, 12))
+        painter.drawLine(QPointF(30, 26), QPointF(30, 10))
+        painter.setPen(QPen(amber, 3.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(QPointF(16, 12), QPointF(30, 10))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(amber)
-        painter.drawPath(_star_path(34, 13, 5.2, 2.0, 4))
+        painter.setBrush(violet)
+        painter.drawEllipse(QPointF(13.5, 30), 4.2, 3.4)
+        painter.drawEllipse(QPointF(27.5, 27), 4.2, 3.4)
         painter.setBrush(mint)
-        painter.drawEllipse(QPointF(12, 14), 2.8, 2.8)
-        painter.drawEllipse(QPointF(31, 31), 2.6, 2.6)
+        painter.drawRoundedRect(QRectF(34, 19, 3, 14), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(7, 23, 3, 10), 1.5, 1.5)
 
-    elif item_id == "vrma_peace":
-        painter.setPen(QPen(ink, 1.3))
-        painter.setBrush(cream)
-        painter.drawRoundedRect(QRectF(14, 21, 16, 14), 6.5, 6.5)
-        painter.save()
-        painter.translate(18, 22)
-        painter.rotate(-16)
-        painter.drawRoundedRect(QRectF(-2.6, -13, 5.2, 14), 2.6, 2.6)
-        painter.restore()
-        painter.save()
-        painter.translate(25, 22)
-        painter.rotate(16)
-        painter.drawRoundedRect(QRectF(-2.6, -13, 5.2, 14), 2.6, 2.6)
-        painter.restore()
+    elif item_id == "timer":
+        painter.setPen(QPen(gold, 2.6))
+        painter.setBrush(QColor("#2A221A"))
+        painter.drawEllipse(QPointF(22, 24), 12.5, 12.5)
+        painter.setPen(QPen(amber, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(QPointF(18, 8.5), QPointF(26, 8.5))
+        painter.drawLine(QPointF(22, 9), QPointF(22, 11.5))
+        painter.drawLine(QPointF(32, 13), QPointF(34.5, 10.5))
+        painter.setPen(QPen(cream, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(QPointF(22, 24), QPointF(22, 16.5))
+        painter.drawLine(QPointF(22, 24), QPointF(28, 26.5))
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(amber)
-        painter.drawRoundedRect(QRectF(18, 24, 9, 5), 2.5, 2.5)
+        painter.drawEllipse(QPointF(22, 24), 2.2, 2.2)
 
     elif item_id == "notes":
         painter.setPen(QPen(ink, 1.3))
@@ -713,140 +651,28 @@ def render_quick_access_pixmap(item_id: str, size: int = 44) -> QPixmap:
         painter.drawRoundedRect(QRectF(-2.6, -13.5, 5.2, 3.2), 1.2, 1.2)
         painter.restore()
 
-    elif item_id == "timer_custom":
-        painter.setPen(QPen(gold, 2.6))
-        painter.setBrush(QColor("#2A221A"))
-        painter.drawEllipse(QPointF(22, 24), 12.5, 12.5)
-        painter.setPen(QPen(amber, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawLine(QPointF(18, 8.5), QPointF(26, 8.5))
-        painter.drawLine(QPointF(22, 9), QPointF(22, 11.5))
-        painter.drawLine(QPointF(32, 13), QPointF(34.5, 10.5))
-        painter.setPen(QPen(cream, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawLine(QPointF(22, 24), QPointF(22, 16.5))
-        painter.drawLine(QPointF(22, 24), QPointF(28, 26.5))
+    elif item_id == "size":
+        painter.setPen(QPen(QColor("#8E7A60"), 1.8, Qt.PenStyle.DashLine))
+        painter.setBrush(QColor("#241E19"))
+        painter.drawRoundedRect(QRectF(9, 9, 26, 26), 4, 4)
+        painter.setPen(QPen(amber, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawLine(QPointF(14, 30), QPointF(30, 14))
+        painter.drawPolyline(QPolygonF([QPointF(23, 14), QPointF(30, 14), QPointF(30, 21)]))
+        painter.drawPolyline(QPolygonF([QPointF(14, 23), QPointF(14, 30), QPointF(21, 30)]))
+
+    elif item_id == "behavior":
+        painter.setPen(QPen(gold, 1.5))
+        painter.setBrush(QColor("#3E2F1B"))
+        painter.drawRoundedRect(QRectF(9, 12, 26, 9), 4.5, 4.5)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(amber)
-        painter.drawEllipse(QPointF(22, 24), 2.2, 2.2)
-
-    elif item_id == "timer_25":
-        painter.setPen(QPen(ink, 1.2))
-        painter.setBrush(coral)
-        painter.drawEllipse(QRectF(9, 13, 26, 23))
+        painter.drawEllipse(QPointF(29.5, 16.5), 3.3, 3.3)
+        painter.setPen(QPen(QColor("#6E522B"), 1.5))
+        painter.setBrush(QColor("#25201B"))
+        painter.drawRoundedRect(QRectF(9, 24, 26, 9), 4.5, 4.5)
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(mint)
-        leaves = QPolygonF([
-            QPointF(22, 15), QPointF(15, 10), QPointF(19, 12),
-            QPointF(22, 7.5), QPointF(25, 12), QPointF(29, 10),
-        ])
-        painter.drawPolygon(leaves)
-        painter.setPen(cream)
-        f = QFont("Segoe UI", 10, QFont.Weight.Bold)
-        painter.setFont(f)
-        painter.drawText(QRectF(9, 16, 26, 19), Qt.AlignmentFlag.AlignCenter, "25")
-
-    elif item_id == "music":
-        painter.setPen(QPen(violet, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawLine(QPointF(16, 29), QPointF(16, 12))
-        painter.drawLine(QPointF(30, 26), QPointF(30, 10))
-        painter.setPen(QPen(amber, 3.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawLine(QPointF(16, 12), QPointF(30, 10))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(violet)
-        painter.drawEllipse(QPointF(13.5, 30), 4.2, 3.4)
-        painter.drawEllipse(QPointF(27.5, 27), 4.2, 3.4)
-        painter.setBrush(mint)
-        painter.drawRoundedRect(QRectF(34, 19, 3, 14), 1.5, 1.5)
-        painter.drawRoundedRect(QRectF(7, 23, 3, 10), 1.5, 1.5)
-
-    elif item_id == "mood_cycle":
-        painter.setPen(QPen(ink, 1.4))
-        painter.setBrush(amber)
-        painter.drawEllipse(QPointF(22, 22), 13.5, 13.5)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(coral)
-        painter.drawEllipse(QPointF(14.5, 24), 2.8, 1.8)
-        painter.drawEllipse(QPointF(29.5, 24), 2.8, 1.8)
-        painter.setPen(QPen(ink, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawArc(QRectF(14, 17, 5.5, 5), 10 * 16, 160 * 16)
-        painter.drawArc(QRectF(24.5, 17, 5.5, 5), 10 * 16, 160 * 16)
-        painter.drawArc(QRectF(16.5, 22, 11, 7.5), 200 * 16, 140 * 16)
-
-    elif item_id == "bubbles":
-        painter.setPen(QPen(gold, 2.0))
-        painter.setBrush(QColor("#2F2721"))
-        bubble = QPainterPath()
-        bubble.addRoundedRect(QRectF(8, 10, 28, 20), 8, 8)
-        tail = QPainterPath()
-        tail.moveTo(15, 29.5)
-        tail.lineTo(12, 36)
-        tail.lineTo(21, 29.5)
-        tail.closeSubpath()
-        painter.drawPath(bubble.united(tail))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(amber)
-        for dx in (16, 22, 28):
-            painter.drawEllipse(QPointF(dx, 20), 2.1, 2.1)
-
-    elif item_id == "track_cursor":
-        painter.setPen(QPen(cream, 2.0))
-        painter.setBrush(QColor("#2A221A"))
-        eye = QPainterPath()
-        eye.moveTo(7, 21)
-        eye.quadTo(21, 9, 35, 21)
-        eye.quadTo(21, 33, 7, 21)
-        painter.drawPath(eye)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(gold)
-        painter.drawEllipse(QPointF(21, 21), 5.2, 5.2)
-        painter.setBrush(ink)
-        painter.drawEllipse(QPointF(22.2, 21.5), 2.3, 2.3)
-        painter.setPen(QPen(ink, 1.1))
-        painter.setBrush(amber)
-        cursor = QPolygonF([QPointF(29, 24), QPointF(30, 36), QPointF(33.2, 32.5), QPointF(37.5, 32)])
-        painter.drawPolygon(cursor)
-
-    elif item_id == "always_on_top":
-        painter.setPen(QPen(QColor("#8E7A60"), 1.6))
-        painter.setBrush(QColor("#2B231C"))
-        painter.drawRoundedRect(QRectF(9, 16, 18, 17), 3, 3)
-        painter.setPen(QPen(amber, 2.0))
-        painter.setBrush(QColor("#3C2D1B"))
-        painter.drawRoundedRect(QRectF(17, 10, 18, 18), 3.5, 3.5)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(gold)
-        painter.drawRoundedRect(QRectF(18.5, 11.5, 15, 4), 1.5, 1.5)
-        painter.setBrush(coral)
-        painter.drawEllipse(QPointF(31, 13.5), 2.0, 2.0)
-
-    elif item_id == "lock_position":
-        painter.setPen(QPen(cream, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawArc(QRectF(14.5, 9, 15, 17), 0, 180 * 16)
-        painter.setPen(QPen(ink, 1.3))
-        painter.setBrush(gold)
-        painter.drawRoundedRect(QRectF(11.5, 19, 21, 16), 4, 4)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(ink)
-        painter.drawEllipse(QPointF(22, 25.5), 2.4, 2.4)
-        painter.drawRoundedRect(QRectF(20.9, 26.5, 2.2, 4.5), 1, 1)
-
-    elif item_id == "mode_switch":
-        painter.setPen(QPen(sky, 1.8))
-        painter.setBrush(QColor("#233040"))
-        painter.drawRoundedRect(QRectF(8, 11, 16, 16), 3.5, 3.5)
-        painter.setPen(cream)
-        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        painter.drawText(QRectF(8, 11, 16, 16), Qt.AlignmentFlag.AlignCenter, "2D")
-        _draw_iso_cube(painter, 27.5, 25.0, 10.2, ink)
-
-    elif item_id == "auto_spin_3d":
-        _draw_iso_cube(painter, 22, 20.5, 9.5, ink)
-        painter.setPen(QPen(sky, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawArc(QRectF(7, 24, 30, 12), 165 * 16, 215 * 16)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(sky)
-        painter.drawPolygon(QPolygonF([QPointF(34, 28), QPointF(38, 33), QPointF(30, 34)]))
+        painter.drawEllipse(QPointF(14.5, 28.5), 3.3, 3.3)
 
     elif item_id == "reset_pos":
         painter.setPen(QPen(cream, 1.8))
@@ -869,182 +695,11 @@ def render_quick_access_pixmap(item_id: str, size: int = 44) -> QPixmap:
         painter.drawLine(QPointF(22, 9), QPointF(22, 26))
         painter.drawPolyline(QPolygonF([QPointF(15.5, 20.5), QPointF(22, 27), QPointF(28.5, 20.5)]))
 
-    elif item_id == "__config__":
-        painter.setPen(QPen(amber, 2.2))
-        painter.setBrush(QColor("#3A2E22"))
-        cx, cy = 22.0, 22.0
-        for i in range(8):
-            ang = i * math.pi / 4
-            painter.save()
-            painter.translate(cx + 10.5 * math.cos(ang), cy + 10.5 * math.sin(ang))
-            painter.rotate(math.degrees(ang))
-            painter.drawRoundedRect(QRectF(-2.5, -2.5, 5.0, 5.0), 1.2, 1.2)
-            painter.restore()
-        painter.drawEllipse(QPointF(cx, cy), 9.5, 9.5)
-        painter.setBrush(QColor("#1B1816"))
-        painter.drawEllipse(QPointF(cx, cy), 4.0, 4.0)
-
     painter.end()
     return pm
 
 
-class QuickAccessPanel(QWidget):
-    """Compact non-focus-stealing Neo Patisserie quick-access dock beside Roxy."""
-
-    action_triggered = Signal(str)
-    configure_requested = Signal()
-    hide_requested = Signal()
-
-    MAX_COLS = 6
-
-    def __init__(self) -> None:
-        super().__init__(None)
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool
-            | Qt.WindowType.WindowDoesNotAcceptFocus
-        )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setStyleSheet(QUICK_PANEL_QSS)
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(2, 2, 2, 2)
-        root.setSpacing(0)
-
-        self._container = QFrame(self)
-        self._container.setObjectName("QuickPanelContainer")
-        root.addWidget(self._container)
-
-        self._grid = QGridLayout(self._container)
-        self._grid.setContentsMargins(6, 5, 6, 5)
-        self._grid.setSpacing(4)
-
-        self._buttons: dict[str, QToolButton] = {}
-        self._item_ids: list[str] = []
-        self.set_items(DEFAULT_QUICK_ACCESS_IDS)
-
-    def set_always_on_top(self, on_top: bool) -> None:
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on_top)
-        if self.isVisible():
-            self.show()
-
-    def item_ids(self) -> list[str]:
-        return list(self._item_ids)
-
-    def set_items(self, item_ids: list[str]) -> None:
-        clean_ids = normalize_quick_access_items(item_ids)
-        self._item_ids = clean_ids
-
-        while (child := self._grid.takeAt(0)) is not None:
-            w = child.widget()
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
-        self._buttons.clear()
-
-        for idx, item_id in enumerate(clean_ids):
-            item = QUICK_ACCESS_BY_ID[item_id]
-            btn = QToolButton(self._container)
-            btn.setObjectName("QuickActionBtn")
-            btn.setFixedSize(32, 32)
-            btn.setIcon(QIcon(render_quick_access_pixmap(item_id, 24)))
-            btn.setIconSize(QSize(22, 22))
-            btn.setCheckable(item.checkable)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setToolTip(f"{item.label}\n{item.description}")
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.clicked.connect(lambda _chk=False, key=item_id: self.action_triggered.emit(key))
-            row, col = divmod(idx, self.MAX_COLS)
-            self._grid.addWidget(btn, row, col)
-            self._buttons[item_id] = btn
-
-        cfg_idx = len(clean_ids)
-        cfg_btn = QToolButton(self._container)
-        cfg_btn.setObjectName("QuickConfigBtn")
-        cfg_btn.setFixedSize(32, 32)
-        cfg_btn.setIcon(QIcon(render_quick_access_pixmap("__config__", 22)))
-        cfg_btn.setIconSize(QSize(20, 20))
-        cfg_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        cfg_btn.setToolTip("Настроить панель быстрого доступа...\n(добавить или убрать кнопки)")
-        cfg_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        cfg_btn.clicked.connect(self.configure_requested.emit)
-        cfg_row, cfg_col = divmod(cfg_idx, self.MAX_COLS)
-        self._grid.addWidget(cfg_btn, cfg_row, cfg_col)
-
-        self._container.adjustSize()
-        self.adjustSize()
-
-    def sync_states(
-        self,
-        checked_map: dict[str, bool],
-        enabled_map: dict[str, bool] | None = None,
-        tooltip_overrides: dict[str, str] | None = None,
-    ) -> None:
-        enabled_map = enabled_map or {}
-        tooltip_overrides = tooltip_overrides or {}
-        for item_id, btn in self._buttons.items():
-            item = QUICK_ACCESS_BY_ID[item_id]
-            if item.checkable:
-                btn.setChecked(bool(checked_map.get(item_id, False)))
-            btn.setEnabled(bool(enabled_map.get(item_id, True)))
-            btn.setToolTip(tooltip_overrides.get(item_id, f"{item.label}\n{item.description}"))
-
-    def reposition(self, char_rect_global: QRect, feet_y_global: int) -> None:
-        self.adjustSize()
-        pw, ph = self.width(), self.height()
-        screen = QGuiApplication.screenAt(char_rect_global.center()) or QGuiApplication.primaryScreen()
-        avail = screen.availableGeometry()
-
-        left_edge = char_rect_global.left() + int(char_rect_global.width() * 0.24)
-        right_edge = char_rect_global.left() + int(char_rect_global.width() * 0.76)
-
-        if char_rect_global.center().x() > avail.center().x():
-            x = left_edge - pw - 8
-            if x < avail.left() + 8:
-                x = right_edge + 8
-        else:
-            x = right_edge + 8
-            if x + pw > avail.right() - 8:
-                x = left_edge - pw - 8
-
-        x = max(avail.left() + 8, min(avail.right() - pw - 8, x))
-        y = feet_y_global - ph - 8
-        y = max(avail.top() + 8, min(avail.bottom() - ph - 6, y))
-        self.move(x, y)
-
-    def contextMenuEvent(self, event) -> None:
-        menu = QMenu(self)
-        menu.setStyleSheet(
-            """
-            QMenu {
-                background-color: #1D1916;
-                color: #F8EFE2;
-                border: 1px solid #E89A25;
-                border-radius: 8px;
-                padding: 5px;
-                font-family: "Segoe UI";
-                font-size: 13px;
-            }
-            QMenu::item {
-                padding: 6px 18px 6px 12px;
-                border-radius: 5px;
-            }
-            QMenu::item:selected {
-                background-color: #3A2E20;
-                color: #FFD17A;
-            }
-            """
-        )
-        act_cfg = menu.addAction("Настроить функции панели...")
-        act_cfg.triggered.connect(self.configure_requested.emit)
-        act_hide = menu.addAction("Скрыть мини-панель")
-        act_hide.triggered.connect(self.hide_requested.emit)
-        menu.exec(event.globalPos())
-
-
-class _QuickAccessTile(QFrame):
+class _MenuTileCard(QFrame):
     """Square selectable tile card with custom function picture and label."""
 
     toggled = Signal(str, bool)
@@ -1065,7 +720,7 @@ class _QuickAccessTile(QFrame):
         self._icon_box = QLabel(self)
         self._icon_box.setFixedSize(48, 48)
         self._icon_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._icon_box.setPixmap(render_quick_access_pixmap(item_id, 40))
+        self._icon_box.setPixmap(render_menu_item_pixmap(item_id, 40))
         layout.addWidget(self._icon_box, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self._title_lbl = QLabel(label, self)
@@ -1096,8 +751,8 @@ class _QuickAccessTile(QFrame):
     def _apply_style(self) -> None:
         if self._selected:
             self.setStyleSheet(
-                "_QuickAccessTile { background-color: #312518; border: 2px solid #F3A833; border-radius: 12px; }"
-                "_QuickAccessTile:hover { background-color: #3A2C1C; border-color: #FFD17A; }"
+                "_MenuTileCard { background-color: #312518; border: 2px solid #F3A833; border-radius: 12px; }"
+                "_MenuTileCard:hover { background-color: #3A2C1C; border-color: #FFD17A; }"
             )
             self._icon_box.setStyleSheet(
                 "background-color: #1F1914; border: 1px solid #8A642E; border-radius: 12px;"
@@ -1112,8 +767,8 @@ class _QuickAccessTile(QFrame):
             )
         else:
             self.setStyleSheet(
-                "_QuickAccessTile { background-color: #251F1B; border: 1.5px solid #4A3924; border-radius: 12px; }"
-                "_QuickAccessTile:hover { background-color: #2D251F; border-color: #9E7437; }"
+                "_MenuTileCard { background-color: #251F1B; border: 1.5px solid #4A3924; border-radius: 12px; }"
+                "_MenuTileCard:hover { background-color: #2D251F; border-color: #9E7437; }"
             )
             self._icon_box.setStyleSheet(
                 "background-color: #1B1714; border: 1px solid #3C2F20; border-radius: 12px;"
@@ -1134,15 +789,15 @@ class _QuickAccessTile(QFrame):
         super().mousePressEvent(event)
 
 
-class QuickAccessConfigDialog(QDialog):
-    """Square-tile grid dialog to add or remove functions on the quick-access mini-panel."""
+class MenuCustomizeDialog(QDialog):
+    """Square-tile grid dialog to add or remove items from Roxy's context/tray menu."""
 
     items_changed = Signal(list)
     GRID_COLS = 4
 
     def __init__(self, selected_ids: list[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Быстрый доступ · Neo Patisserie")
+        self.setWindowTitle("Настройка меню · Neo Patisserie")
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setStyleSheet(
             THEME_QSS
@@ -1152,7 +807,7 @@ class QuickAccessConfigDialog(QDialog):
                 border: 1px solid #594326;
                 border-radius: 10px;
             }
-            QWidget#QuickConfigBody {
+            QWidget#MenuCustomizeBody {
                 background-color: #1D1814;
             }
             QScrollBar:vertical {
@@ -1177,21 +832,21 @@ class QuickAccessConfigDialog(QDialog):
             }
             """
         )
-        self.resize(552, 600)
+        self.resize(548, 600)
 
         self._updating = False
-        self._tiles: dict[str, _QuickAccessTile] = {}
-        active_set = set(normalize_quick_access_items(selected_ids))
+        self._tiles: dict[str, _MenuTileCard] = {}
+        active_set = set(normalize_menu_items(selected_ids))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
 
-        title = QLabel("Настройка мини-панели быстрого доступа")
+        title = QLabel("Настройка функций меню")
         title.setStyleSheet("font-size: 15px; font-weight: 700; color: #FFD17A;")
         layout.addWidget(title)
 
-        subtitle = QLabel("Нажимай на плитки с функциями, чтобы добавить их на мини-панель или убрать лишние.")
+        subtitle = QLabel("Нажимай на плитки, чтобы убирать или возвращать пункты в меню по ПКМ и в трее.")
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet("font-size: 12px; color: #D9CCB8;")
         layout.addWidget(subtitle)
@@ -1205,13 +860,13 @@ class QuickAccessConfigDialog(QDialog):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         body = QWidget()
-        body.setObjectName("QuickConfigBody")
+        body.setObjectName("MenuCustomizeBody")
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(12, 10, 12, 12)
         body_layout.setSpacing(8)
 
         categorized: dict[str, list] = {}
-        for item in QUICK_ACCESS_ITEMS:
+        for item in MENU_CUSTOM_ITEMS:
             categorized.setdefault(item.category, []).append(item)
 
         for cat_idx, (category, items) in enumerate(categorized.items()):
@@ -1230,7 +885,7 @@ class QuickAccessConfigDialog(QDialog):
             grid.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
             for idx, item in enumerate(items):
-                tile = _QuickAccessTile(
+                tile = _MenuTileCard(
                     item.id,
                     item.label,
                     item.description,
@@ -1271,7 +926,7 @@ class QuickAccessConfigDialog(QDialog):
         self._refresh_counter()
 
     def selected_ids(self) -> list[str]:
-        return [item.id for item in QUICK_ACCESS_ITEMS if self._tiles[item.id].is_selected()]
+        return [item.id for item in MENU_CUSTOM_ITEMS if self._tiles[item.id].is_selected()]
 
     def set_item_selected(self, item_id: str, selected: bool) -> None:
         if item_id in self._tiles:
@@ -1283,7 +938,7 @@ class QuickAccessConfigDialog(QDialog):
         self._emit_current()
 
     def _reset_defaults(self) -> None:
-        default_set = set(DEFAULT_QUICK_ACCESS_IDS)
+        default_set = set(DEFAULT_MENU_ITEM_IDS)
         self._updating = True
         try:
             for item_id, tile in self._tiles.items():
@@ -1307,11 +962,11 @@ class QuickAccessConfigDialog(QDialog):
 
     def _refresh_counter(self) -> None:
         count = len(self.selected_ids())
-        total = len(QUICK_ACCESS_ITEMS)
+        total = len(MENU_CUSTOM_ITEMS)
         if count == 0:
-            note = "на панели останется только кнопка настройки"
-        elif count > 7:
-            note = "кнопок много — панель перенесётся в 2 ряда"
+            note = "в меню останутся только «Настроить меню...» и «Выход»"
+        elif count <= 5:
+            note = "лёгкое компактное меню"
         else:
-            note = "оптимальный компактный размер"
-        self.count_label.setText(f"Выбрано на панели: {count} из {total} ({note})")
+            note = "можно убрать лишние пункты"
+        self.count_label.setText(f"Показано в меню: {count} из {total} ({note})")
