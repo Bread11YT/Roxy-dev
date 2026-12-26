@@ -300,6 +300,83 @@ class CompanionTests(unittest.TestCase):
                         if c.alpha() > 200 and (c.red() - c.blue() > 45):
                             amber_or_pupil += 1
                 self.assertGreater(amber_or_pupil, 25)
+            elif r._has_tripo_face:
+                eye_pt = r.eye_center_canvas()
+                ex = int(round(eye_pt.x() * 420 / r.canvas_w))
+                ey = int(round(eye_pt.y() * 560 / r.canvas_h))
+
+                # 1) Blinking visibly covers open eyes
+                st_blink = CompanionAnimator().state
+                st_blink.blink = 1.0
+                img_blink = r.render_image(st_blink, 420, 560, -10.5, 0.0)
+                blink_changed = 0
+                for yy in range(ey - 12, ey + 12):
+                    for xx in range(ex - 28, ex + 28):
+                        c1 = QColor.fromRgba(img_open.pixel(xx, yy))
+                        c2 = QColor.fromRgba(img_blink.pixel(xx, yy))
+                        if abs(c1.red() - c2.red()) + abs(c1.green() - c2.green()) + abs(c1.blue() - c2.blue()) > 35:
+                            blink_changed += 1
+                self.assertGreater(blink_changed, 80)
+
+                # 2) Moving gaze (look_x=-1 vs look_x=+1) visibly shifts irises without rotating head
+                st_l = CompanionAnimator().state
+                st_l.look_x = -1.0
+                st_r = CompanionAnimator().state
+                st_r.look_x = 1.0
+                img_l = r.render_image(st_l, 420, 560, 0.0, 0.0)
+                img_r = r.render_image(st_r, 420, 560, 0.0, 0.0)
+                gaze_changed = 0
+                for yy in range(ey - 12, ey + 12):
+                    for xx in range(ex - 28, ex + 28):
+                        c1 = QColor.fromRgba(img_l.pixel(xx, yy))
+                        c2 = QColor.fromRgba(img_r.pixel(xx, yy))
+                        if abs(c1.red() - c2.red()) + abs(c1.green() - c2.green()) + abs(c1.blue() - c2.blue()) > 35:
+                            gaze_changed += 1
+                self.assertGreater(gaze_changed, 80)
+
+                # 3) Mouth closes in neutral vs opens in happy
+                st_closed = CompanionAnimator().state
+                st_closed.mouth = "neutral"
+                st_happy_m = CompanionAnimator().state
+                st_happy_m.mouth = "happy"
+                img_mc = r.render_image(st_closed, 420, 560, 0.0, 0.0)
+                img_mo = r.render_image(st_happy_m, 420, 560, 0.0, 0.0)
+                mouth_changed = 0
+                for yy in range(ey + 16, ey + 38):
+                    for xx in range(ex - 16, ex + 16):
+                        c1 = QColor.fromRgba(img_mc.pixel(xx, yy))
+                        c2 = QColor.fromRgba(img_mo.pixel(xx, yy))
+                        if abs(c1.red() - c2.red()) + abs(c1.green() - c2.green()) + abs(c1.blue() - c2.blue()) > 35:
+                            mouth_changed += 1
+                self.assertGreater(mouth_changed, 40)
+
+                # Save zoomed Tripo facial expression sheet
+                expr_cases = [
+                    ("neutral", "neutral", 0.0, 0.0, 0.0, 0.0),
+                    ("neutral", "neutral", -1.0, -0.3, 0.0, 0.0),
+                    ("neutral", "neutral", 1.0, 0.4, 0.0, 0.0),
+                    ("neutral", "neutral", 0.0, 0.0, 0.6, 0.0),
+                    ("wink", "cat", -0.6, 0.0, 0.0, 0.8),
+                    ("happy", "happy", 0.0, 0.0, 0.0, 1.0),
+                    ("sleepy", "sleepy", 0.0, 0.0, 0.0, 0.0),
+                    ("surprised", "surprised", 0.0, 0.0, 0.0, 0.2),
+                ]
+                cw, ch = 260, 260
+                expr_sheet = QImage(cw * 4, ch * 2, QImage.Format.Format_ARGB32)
+                expr_sheet.fill(QColor(28, 24, 21))
+                ep = QPainter(expr_sheet)
+                for idx, (emood, emouth, elx, ely, ebl, eblush) in enumerate(expr_cases):
+                    est = CompanionAnimator().state
+                    est.mood = emood
+                    est.mouth = emouth
+                    est.look_x = elx
+                    est.look_y = ely
+                    est.blink = ebl
+                    est.blush_alpha = eblush
+                    full = r.render_image(est, 864, 1152, 0.0, 0.0)
+                    ep.drawImage((idx % 4) * cw, (idx // 4) * ch, full.copy(302, 105, cw, ch))
+                ep.end()
+                self.assertTrue(expr_sheet.save(str(SCRATCH_DIR / "tripo_face_expr_verify.png")))
         finally:
             r.cleanup()
 
@@ -610,7 +687,8 @@ class CompanionTests(unittest.TestCase):
             self.app.processEvents()
             self.assertFalse(hasattr(win, "quick_panel"))
 
-            # Default menu shows standard sections + customize + quit
+            # Default menu shows all sections + customize + quit
+            win.settings.menu_items = list(DEFAULT_MENU_ITEM_IDS)
             menu_full = QMenu(win)
             win._populate_menu(menu_full)
             titles_full = [act.text() for act in menu_full.actions() if act.text()]

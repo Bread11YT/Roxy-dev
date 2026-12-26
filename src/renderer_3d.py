@@ -57,21 +57,30 @@ layout(location = 2) in vec4 aColor;
 layout(location = 3) in vec4 aJoints;
 layout(location = 4) in vec4 aWeights;
 layout(location = 5) in vec2 aUV;
+layout(location = 6) in vec4 aFaceData;
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform mat3 uNormalMat;
 uniform float uUseSkinning;
 uniform mat4 uJoints[80];
+uniform vec3 uHeadOrigin;
+uniform float uMouthClose;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
 out vec4 vColor;
 out vec2 vUV;
+out vec3 vHeadRel;
+out vec4 vFaceData;
 
 void main() {
     vec4 localPos = vec4(aPos, 1.0);
     vec3 localNorm = aNormal;
+    if (aFaceData.y > 0.001 && uMouthClose > 0.001) {
+        localPos.z += aFaceData.z * uMouthClose;
+        localNorm = normalize(mix(localNorm, vec3(0.0, -0.18, 0.98), clamp(aFaceData.y * uMouthClose * 0.92, 0.0, 0.95)));
+    }
     if (uUseSkinning > 0.5) {
         mat4 skinMat =
             aWeights.x * uJoints[int(aJoints.x + 0.5)] +
@@ -86,6 +95,8 @@ void main() {
     vNormal = normalize(uNormalMat * localNorm);
     vColor = aColor;
     vUV = aUV;
+    vHeadRel = aPos - uHeadOrigin;
+    vFaceData = aFaceData;
     gl_Position = uViewProj * wp;
 }
 """
@@ -95,6 +106,8 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec4 vColor;
 in vec2 vUV;
+in vec3 vHeadRel;
+in vec4 vFaceData;
 
 uniform vec3 uCamPos;
 uniform vec4 uBaseColor;
@@ -108,6 +121,14 @@ uniform float uHasRoughnessTex;
 uniform sampler2D uMetallicTex;
 uniform float uHasMetallicTex;
 
+uniform float uTripoFace;
+uniform vec2 uEyeLook;
+uniform vec2 uEyeBlink;
+uniform float uEyeHappy;
+uniform float uIrisScale;
+uniform float uMouthClose;
+uniform float uMouthMode;
+
 out vec4 FragColor;
 
 vec3 aces_tonemap(vec3 x) {
@@ -119,23 +140,191 @@ vec3 aces_tonemap(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
+void apply_tripo_face(inout vec3 srgb_col, inout float rough, out float eye_flat_n) {
+    eye_flat_n = 0.0;
+    vec3 eye_skin = mix(
+        vec3(0.922, 0.752, 0.616),
+        vec3(0.930, 0.774, 0.634),
+        clamp((vHeadRel.y - 0.105) / 0.145, 0.0, 1.0)
+    );
+    vec3 mouth_skin = mix(
+        vec3(0.937, 0.769, 0.631),
+        vec3(0.949, 0.800, 0.647),
+        clamp((vHeadRel.y + 0.10) / 0.12, 0.0, 1.0)
+    );
+    if (uBlushBoost > 0.001 && vFaceData.w > 0.01) {
+        vec3 blush_tint = vec3(0.99, 0.50, 0.46);
+        float ba = clamp(vFaceData.w * uBlushBoost * 0.45, 0.0, 0.45);
+        srgb_col = mix(srgb_col, blush_tint, ba);
+        eye_skin = mix(eye_skin, blush_tint, ba);
+        mouth_skin = mix(mouth_skin, blush_tint, ba);
+    }
+
+    // --- Eyes (gaze + blink + happy/wink/sleepy) ---
+    if (vFaceData.x > 0.05 && vHeadRel.y > 0.088 && vHeadRel.y < 0.268) {
+        float is_right = step(-0.033, vHeadRel.x);
+        float cx = mix(-0.191, 0.125, is_right);
+        float dx = (vHeadRel.x - cx) / 0.080;
+        float outer_side = mix(-dx, dx, is_right);
+        float dx_limit = mix(1.12, 1.46, smoothstep(-0.15, 0.45, outer_side));
+        if (abs(dx) < dx_limit + 0.06) {
+            float y_bot = 0.108 + 0.042 * dx * dx;
+            float y_top = 0.224 - 0.044 * dx * dx;
+            float open_m =
+                smoothstep(-0.004, 0.003, vHeadRel.y - y_bot) *
+                smoothstep(-0.004, 0.003, y_top - vHeadRel.y) *
+                smoothstep(1.06, 0.94, abs(dx));
+
+            float tex_luma = dot(srgb_col, vec3(0.299, 0.587, 0.114));
+            // Feathered oval covering eye opening + upper eyelid crease + lower lid shadow (stays below hair bangs)
+            float r_oval = length(vec2(dx / 1.18, (vHeadRel.y - 0.172) / 0.072));
+            float hair_guard = smoothstep(0.248 - 0.022 * dx * dx, 0.232 - 0.022 * dx * dx, vHeadRel.y);
+            float oval_cover = smoothstep(1.16, 0.78, r_oval) * hair_guard;
+            // Extra dark-lash-wing cleanup for outer corners without touching golden side hair
+            float wing_cover =
+                smoothstep(-0.020, 0.002, vHeadRel.y - (y_top - 0.035)) *
+                hair_guard *
+                smoothstep(0.48, 0.22, tex_luma) *
+                smoothstep(dx_limit, dx_limit - 0.14, abs(dx));
+
+            vec3 lash_col = vec3(0.14, 0.06, 0.03);
+
+            if (uEyeHappy > 0.5) {
+                float cover = clamp(max(max(open_m, oval_cover), wing_cover), 0.0, 1.0);
+                srgb_col = mix(srgb_col, eye_skin, cover);
+                rough = mix(rough, 0.78, cover);
+                eye_flat_n = cover * 0.45;
+                float y_arch = 0.188 - 0.052 * dx * dx;
+                float lash_w = mix(0.0110, 0.0046, smoothstep(0.0, 1.0, abs(dx)));
+                float arch_m =
+                    smoothstep(lash_w, lash_w * 0.28, abs(vHeadRel.y - y_arch)) *
+                    smoothstep(1.06, 0.84, abs(dx));
+                srgb_col = mix(srgb_col, lash_col, arch_m);
+            } else {
+                if (open_m > 0.001) {
+                    vec3 sclera = mix(
+                        vec3(0.96, 0.93, 0.91),
+                        vec3(0.75, 0.69, 0.70),
+                        smoothstep(y_top - 0.026, y_top, vHeadRel.y)
+                    );
+                    vec2 ic = vec2(cx + uEyeLook.x * 0.028, 0.172 - uEyeLook.y * 0.018);
+                    vec2 ip = (vHeadRel.xy - ic) / max(0.5, uIrisScale);
+                    ip.x /= 0.050;
+                    ip.y /= 0.054;
+                    float r_i = length(ip);
+
+                    float iris_alpha = smoothstep(1.04, 0.94, r_i);
+                    float ty = clamp((ip.y + 0.85) / 1.70, 0.0, 1.0);
+                    vec3 iris_col = mix(vec3(0.97, 0.75, 0.27), vec3(0.30, 0.13, 0.05), smoothstep(0.18, 0.78, ty));
+                    float glow_ring = smoothstep(0.86, 0.55, r_i) * smoothstep(0.45, 0.10, ty);
+                    iris_col = mix(iris_col, vec3(1.0, 0.89, 0.52), glow_ring * 0.65);
+
+                    float rim_m = smoothstep(0.78, 0.91, r_i);
+                    iris_col = mix(iris_col, lash_col, rim_m);
+
+                    float pupil_m = smoothstep(0.46, 0.36, r_i);
+                    iris_col = mix(iris_col, vec3(0.08, 0.03, 0.02), pupil_m);
+
+                    float hl1 = smoothstep(0.27, 0.18, length(ip - vec2(-0.33, 0.33)));
+                    float hl2 = smoothstep(0.13, 0.07, length(ip - vec2(0.31, -0.30)));
+                    iris_col = mix(iris_col, vec3(1.0, 0.99, 0.97), clamp(hl1 + hl2, 0.0, 1.0));
+
+                    vec3 eye_col = mix(sclera, iris_col, iris_alpha);
+                    srgb_col = mix(srgb_col, eye_col, open_m);
+                    rough = mix(rough, mix(0.42, 0.16, iris_alpha), open_m);
+                }
+
+                float blink_amt = clamp(mix(uEyeBlink.x, uEyeBlink.y, is_right), 0.0, 1.0);
+                if (blink_amt > 0.015) {
+                    float y_closed = 0.152 + 0.020 * dx * dx;
+                    float lid_y = mix(y_top + 0.002, y_closed, blink_amt);
+                    float lower_y = mix(y_bot - 0.004, y_closed, smoothstep(0.32, 0.95, blink_amt));
+                    float above_lid = smoothstep(-0.004, 0.004, vHeadRel.y - lid_y);
+                    float below_lid = smoothstep(-0.004, 0.004, lower_y - vHeadRel.y);
+                    float lid_cover = open_m * max(above_lid, below_lid);
+                    // Feather out upper crease & lower lid shadow cleanly as eye closes
+                    float full_close_fade = smoothstep(0.45, 0.95, blink_amt);
+                    float crease_cover = max(wing_cover * smoothstep(0.01, 0.14, blink_amt), oval_cover * full_close_fade);
+                    // Also cover upper lash shadow right above lid during mid-blink
+                    float upper_shadow_cover = oval_cover * above_lid * smoothstep(0.01, 0.16, blink_amt);
+                    float skin_m = clamp(max(lid_cover, max(crease_cover, upper_shadow_cover)), 0.0, 1.0);
+                    srgb_col = mix(srgb_col, eye_skin, skin_m);
+                    rough = mix(rough, 0.78, skin_m);
+                    eye_flat_n = skin_m * 0.45;
+
+                    float lash_center_w = mix(0.0115, 0.0088, blink_amt);
+                    float lash_w = mix(lash_center_w, 0.0042, smoothstep(0.0, 0.98, abs(dx)));
+                    float line_m =
+                        smoothstep(lash_w, lash_w * 0.28, abs(vHeadRel.y - lid_y)) *
+                        smoothstep(1.04, 0.84, abs(dx)) *
+                        smoothstep(0.015, 0.10, blink_amt);
+                    srgb_col = mix(srgb_col, lash_col, line_m);
+                }
+            }
+        }
+    }
+
+    // --- Mouth (close / cat / surprised / sleepy) ---
+    if (vFaceData.y > 0.01 && uMouthClose > 0.01) {
+        float tex_luma = dot(srgb_col, vec3(0.299, 0.587, 0.114));
+        float tex_rg = srgb_col.r - srgb_col.g;
+        float mouth_interior = max(smoothstep(0.09, 0.18, tex_rg), smoothstep(0.79, 0.62, tex_luma));
+        float mouth_cover = clamp(vFaceData.y * uMouthClose * max(mouth_interior, smoothstep(0.60, 0.92, vFaceData.y)), 0.0, 1.0);
+        srgb_col = mix(srgb_col, mouth_skin, mouth_cover);
+        rough = mix(rough, 0.78, mouth_cover);
+
+        if (vFaceData.y > 0.20) {
+            float mdx = vHeadRel.x + 0.035;
+            vec3 line_col = vec3(0.36, 0.15, 0.10);
+            float draw_w = smoothstep(0.20, 0.55, vFaceData.y) * uMouthClose;
+            if (uMouthMode > 2.5 && uMouthMode < 3.5) {
+                // Surprised small 'o' mouth
+                float ro = length(vec2(mdx / 0.020, (vHeadRel.y + 0.026) / 0.024));
+                float fill_m = smoothstep(1.05, 0.80, ro) * draw_w;
+                float rim_m = smoothstep(1.12, 0.92, ro) * smoothstep(0.68, 0.88, ro) * draw_w;
+                srgb_col = mix(srgb_col, vec3(0.82, 0.38, 0.35), fill_m);
+                srgb_col = mix(srgb_col, line_col, rim_m);
+            } else if (uMouthMode > 1.5 && uMouthMode < 2.5) {
+                // Playful ':3' cat mouth (center peak, twin lobes, upturned corners)
+                float cy = -0.025 + 0.005 * cos(mdx * 3.14159 / 0.021);
+                float line_m = smoothstep(0.0050, 0.0016, abs(vHeadRel.y - cy)) * smoothstep(0.044, 0.035, abs(mdx)) * draw_w;
+                srgb_col = mix(srgb_col, line_col, line_m);
+            } else if (uMouthMode > 3.5) {
+                // Soft sleepy mouth line
+                float sy = -0.026 + 0.5 * mdx * mdx;
+                float line_m = smoothstep(0.0046, 0.0016, abs(vHeadRel.y - sy)) * smoothstep(0.028, 0.020, abs(mdx)) * draw_w;
+                srgb_col = mix(srgb_col, line_col, line_m);
+            } else {
+                // Neutral closed gentle smile
+                float my = -0.026 + 3.2 * mdx * mdx;
+                float line_m = smoothstep(0.0052, 0.0018, abs(vHeadRel.y - my)) * smoothstep(0.044, 0.033, abs(mdx)) * draw_w;
+                srgb_col = mix(srgb_col, line_col, line_m);
+            }
+        }
+    }
+}
+
 void main() {
     vec2 uv = vec2(vUV.x, 1.0 - vUV.y);
+    float rough = uRoughness;
+    if (uHasRoughnessTex > 0.5) {
+        rough = texture(uRoughnessTex, uv).r;
+    }
     vec3 albedo = uBaseColor.rgb * vColor.rgb;
+    float eye_flat_n = 0.0;
     if (uHasBaseColorTex > 0.5) {
         vec3 tex_srgb = texture(uBaseColorTex, uv).rgb;
+        if (uTripoFace > 0.5) {
+            apply_tripo_face(tex_srgb, rough, eye_flat_n);
+        }
         albedo *= pow(max(tex_srgb, vec3(0.0)), vec3(2.2));
     }
-    if (uBlushBoost > 0.001) {
+    if (uBlushBoost > 0.001 && uTripoFace < 0.5) {
         float pinkness = max(0.0, vColor.r - vColor.b);
         vec3 warm_blush = vec3(1.0, 0.34, 0.30);
         albedo = mix(albedo, warm_blush, clamp(pinkness * 2.2 * uBlushBoost, 0.0, 0.55));
     }
 
-    float rough = uRoughness;
-    if (uHasRoughnessTex > 0.5) {
-        rough = texture(uRoughnessTex, uv).r;
-    }
     float metal = uMetallic;
     if (uHasMetallicTex > 0.5) {
         metal = texture(uMetallicTex, uv).r;
@@ -143,6 +332,10 @@ void main() {
 
     vec3 N = normalize(vNormal);
     if (!gl_FrontFacing) N = -N;
+    if (eye_flat_n > 0.001) {
+        vec3 smooth_eye_n = normalize(vNormal + vec3(0.0, 0.22, 0.25));
+        N = normalize(mix(N, smooth_eye_n, eye_flat_n));
+    }
     vec3 V = normalize(uCamPos - vWorldPos);
 
     vec3 L1 = normalize(vec3(-0.55, 0.45, 0.72));
@@ -253,6 +446,8 @@ class Character3DRenderer:
         self._eye_open_prims: dict[str, list[_PrimitiveGPU]] = {"left": [], "right": []}
         self._skinned_meshes: list[tuple[str, int]] = []
         self._facial_root_idx: int | None = None
+        self._has_tripo_face: bool = False
+        self._head_origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._part_anchors: dict[str, tuple[float, float, float]] = {
             "head_top": (0.0, 1.32, 0.15),
             "eye_center": (0.0, 0.28, 0.35),
@@ -320,11 +515,15 @@ class Character3DRenderer:
                 )
             )
 
+        self._has_tripo_face = bool(loaded.has_tripo_face)
+        self._head_origin = loaded.head_origin
+
         def _pack_prims(prims) -> list[tuple[np.ndarray, np.ndarray, int]]:
             packed: list[tuple[np.ndarray, np.ndarray, int]] = []
             for p in prims:
                 uv = p.uv if p.uv is not None else np.zeros((len(p.pos), 2), dtype=np.float32)
-                interleaved = np.hstack([p.pos, p.norm, p.col, p.joints, p.weights, uv]).astype(np.float32)
+                fd = p.face_data if p.face_data is not None else np.zeros((len(p.pos), 4), dtype=np.float32)
+                interleaved = np.hstack([p.pos, p.norm, p.col, p.joints, p.weights, uv, fd]).astype(np.float32)
                 packed.append((interleaved, p.indices, p.material_idx))
             return packed
 
@@ -531,7 +730,8 @@ class Character3DRenderer:
                     weights[:, 0] = 1.0
 
                 uv = np.zeros((n_verts, 2), dtype=np.float32)
-                interleaved = np.hstack([pos_use, norm, col, joints, weights, uv]).astype(np.float32)
+                fd = np.zeros((n_verts, 4), dtype=np.float32)
+                interleaved = np.hstack([pos_use, norm, col, joints, weights, uv, fd]).astype(np.float32)
 
                 # Separate open-eye sclera & lashes out of head_mesh so they hide cleanly when eyes close
                 if node_name == "head_mesh" and mat_name in ("Porcelain", "Espresso"):
@@ -583,6 +783,14 @@ class Character3DRenderer:
                     "uHasRoughnessTex",
                     "uMetallicTex",
                     "uHasMetallicTex",
+                    "uHeadOrigin",
+                    "uTripoFace",
+                    "uEyeLook",
+                    "uEyeBlink",
+                    "uEyeHappy",
+                    "uIrisScale",
+                    "uMouthClose",
+                    "uMouthMode",
                 )
             }
             self._u_joints = [
@@ -612,11 +820,12 @@ class Character3DRenderer:
                 mat.roughness_tex = _load_tex(mat.roughness_tex_path)
                 mat.metallic_tex = _load_tex(mat.metallic_tex_path)
 
-            stride = 20 * 4  # pos(3) + norm(3) + col(4) + joints(4) + weights(4) + uv(2)
+            stride = 24 * 4  # pos(3) + norm(3) + col(4) + joints(4) + weights(4) + uv(2) + face_data(4)
             self._prog_main.bind()
             self._gl.glUniform1i(self._u_main["uBaseColorTex"], 0)
             self._gl.glUniform1i(self._u_main["uRoughnessTex"], 1)
             self._gl.glUniform1i(self._u_main["uMetallicTex"], 2)
+            self._gl.glUniform3f(self._u_main["uHeadOrigin"], *self._head_origin)
 
             def _upload_prims(raw_prims: list[tuple[np.ndarray, np.ndarray, int]]) -> list[_PrimitiveGPU]:
                 gpu_prims: list[_PrimitiveGPU] = []
@@ -649,6 +858,8 @@ class Character3DRenderer:
                     self._prog_main.setAttributeBuffer(4, GL_FLOAT, 56, 4, stride)
                     self._prog_main.enableAttributeArray(5)
                     self._prog_main.setAttributeBuffer(5, GL_FLOAT, 72, 2, stride)
+                    self._prog_main.enableAttributeArray(6)
+                    self._prog_main.setAttributeBuffer(6, GL_FLOAT, 80, 4, stride)
 
                     vao.release()
                     gpu_prims.append(_PrimitiveGPU(vao, vbo, ibo, len(indices), mat_idx))
@@ -859,6 +1070,27 @@ class Character3DRenderer:
     ) -> None:
         um = self._u_main
         self._gl.glUniform1f(um["uUseSkinning"], 1.0)
+        if self._has_tripo_face:
+            blink_val = float(state.blink)
+            mouth_close = 0.0 if state.mouth == "happy" else 1.0
+            mouth_mode = {
+                "neutral": 0.0,
+                "happy": 1.0,
+                "cat": 2.0,
+                "surprised": 3.0,
+                "sleepy": 4.0,
+            }.get(state.mouth, 0.0)
+            self._gl.glUniform1f(um["uTripoFace"], 1.0)
+            self._gl.glUniform2f(um["uEyeLook"], float(state.look_x), float(state.look_y))
+            self._gl.glUniform2f(um["uEyeBlink"], blink_val, blink_val)
+            self._gl.glUniform1f(um["uEyeHappy"], 0.0)
+            self._gl.glUniform1f(um["uIrisScale"], 0.86 if state.mood == "surprised" else 1.0)
+            self._gl.glUniform1f(um["uMouthClose"], mouth_close)
+            self._gl.glUniform1f(um["uMouthMode"], mouth_mode)
+        else:
+            self._gl.glUniform1f(um["uTripoFace"], 0.0)
+            self._gl.glUniform1f(um["uMouthClose"], 0.0)
+
         for i, qmat in enumerate(q_skin_mats):
             if self._u_joints[i] >= 0:
                 self._prog_main.setUniformValue(self._u_joints[i], qmat)
@@ -866,7 +1098,7 @@ class Character3DRenderer:
         self._prog_main.setUniformValue(um["uNormalMat"], root_mat.normalMatrix())
 
         for node_name, mesh_idx in self._skinned_meshes:
-            blush = state.blush_alpha if node_name == "Roxy" else 0.0
+            blush = state.blush_alpha if (node_name == "Roxy" or self._has_tripo_face) else 0.0
             self._draw_prim_list(self._mesh_primitives.get(mesh_idx, []), blush)
 
         left_closed = state.mood in ("happy", "sleepy") or state.blink >= 0.72

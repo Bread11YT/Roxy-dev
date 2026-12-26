@@ -543,6 +543,7 @@ class LoadedPrimitive:
     material_idx: int
     is_face: bool = False
     uv: np.ndarray | None = None  # (N, 2) float32 UV coordinates
+    face_data: np.ndarray | None = None  # (N, 4) float32 [eye_zone, mouth_mask, mouth_z_delta, blush_zone]
 
 
 @dataclass
@@ -560,6 +561,8 @@ class LoadedFBXModel:
     eye_open_primitives: dict[str, list[LoadedPrimitive]]
     facial_parts: dict[str, LoadedFacialPart]
     part_anchors: dict[str, tuple[float, float, float]]  # key world centroids for hit testing
+    has_tripo_face: bool = False
+    head_origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -651,13 +654,14 @@ def _merge_primitives(raw_list: list[tuple[LoadedPrimitive, ...]] | list[LoadedP
         if len(group) == 1:
             merged.append(group[0])
             continue
-        pos_l, norm_l, col_l, uv_l, j_l, w_l, idx_l = [], [], [], [], [], [], []
+        pos_l, norm_l, col_l, uv_l, fd_l, j_l, w_l, idx_l = [], [], [], [], [], [], [], []
         v_off = 0
         for p in group:
             pos_l.append(p.pos)
             norm_l.append(p.norm)
             col_l.append(p.col)
             uv_l.append(p.uv if p.uv is not None else np.zeros((len(p.pos), 2), dtype=np.float32))
+            fd_l.append(p.face_data if p.face_data is not None else np.zeros((len(p.pos), 4), dtype=np.float32))
             j_l.append(p.joints)
             w_l.append(p.weights)
             idx_l.append(p.indices + v_off)
@@ -673,6 +677,7 @@ def _merge_primitives(raw_list: list[tuple[LoadedPrimitive, ...]] | list[LoadedP
                 material_idx=mat_idx,
                 is_face=is_face,
                 uv=np.vstack(uv_l),
+                face_data=np.vstack(fd_l),
             )
         )
     return merged
@@ -781,6 +786,47 @@ def _build_procedural_facial_parts(
         primitives=[_make_prim(mp, mn, mi, m_pivot, ink_mat)],
     )
     return parts
+
+
+def _annotate_tripo_face(prim: LoadedPrimitive, head_pos: tuple[float, float, float]) -> None:
+    """Compute per-vertex eye/mouth/blush weights & mouth-closing Z morph for a unified Tripo face mesh."""
+    rel = prim.pos - np.array(head_pos, dtype=np.float32)[None, :]
+    n_verts = len(rel)
+    fd = np.zeros((n_verts, 4), dtype=np.float32)
+
+    # 1) Front eye/face mask (allows fast shader branch on face front only)
+    eye_region = (rel[:, 2] > 0.25) & (rel[:, 1] > 0.06) & (rel[:, 1] < 0.29) & (rel[:, 0] > -0.32) & (rel[:, 0] < 0.26)
+    fd[eye_region, 0] = 1.0
+
+    # 2) Mouth cavity mask + smooth Z target interpolated from surrounding lip/chin skin rim
+    mx, my = -0.035, -0.046
+    dx_m = (rel[:, 0] - mx) / 0.104
+    dy_m = (rel[:, 1] - my) / 0.066
+    r_m = np.hypot(dx_m, dy_m)
+
+    rim_mask = (r_m >= 1.12) & (r_m <= 1.58) & (rel[:, 2] > 0.28)
+    in_mask = (r_m < 1.12) & (rel[:, 2] > 0.22)
+    if np.any(rim_mask) and np.any(in_mask):
+        xr = rel[rim_mask, 0][None, :]
+        yr = rel[rim_mask, 1][None, :]
+        zr = rel[rim_mask, 2][None, :]
+        xi = rel[in_mask, 0][:, None]
+        yi = rel[in_mask, 1][:, None]
+        dist2 = (xr - xi) ** 2 + (yr - yi) ** 2 + 1e-4
+        w = 1.0 / (dist2 * np.sqrt(dist2))
+        z_target = (w * zr).sum(axis=1) / w.sum(axis=1)
+        fade = _smoothstep_arr(1.12 - r_m[in_mask], 0.0, 0.26)
+        fd[in_mask, 1] = fade
+        fd[in_mask, 2] = np.maximum(0.0, z_target - rel[in_mask, 2]) * fade
+
+    # 3) Cheek blush zone (symmetric around face center x = -0.033)
+    front_cheek = rel[:, 2] > 0.28
+    d_blush_l = np.hypot((rel[:, 0] + 0.175) / 0.085, (rel[:, 1] - 0.068) / 0.052)
+    d_blush_r = np.hypot((rel[:, 0] - 0.110) / 0.085, (rel[:, 1] - 0.068) / 0.052)
+    blush = np.maximum(_smoothstep_arr(1.0 - d_blush_l, 0.0, 0.75), _smoothstep_arr(1.0 - d_blush_r, 0.0, 0.75))
+    fd[:, 3] = np.where(front_cheek, blush, 0.0)
+
+    prim.face_data = fd
 
 
 def _resolve_fbx_texture(fbx_path: Path, rel_name: str, abs_name: str) -> Path | None:
@@ -1346,6 +1392,7 @@ def load_fbx_model(path: Path) -> LoadedFBXModel:
 
     # Build facial overlay parts + procedural eyelids/happy/closed mouth (legacy Roxy rig only)
     facial_parts: dict[str, LoadedFacialPart] = {}
+    has_tripo_face = False
     if is_roxy_rig:
         facial_pivots = {
             "part_iris_left": np.array([-0.168, 5.316, 0.35], dtype=np.float32),
@@ -1398,11 +1445,14 @@ def load_fbx_model(path: Path) -> LoadedFBXModel:
             "baguette": (0.64, 3.05, 0.45),
         }
     else:
+        for bp in body_raw:
+            _annotate_tripo_face(bp, head_p)
+        has_tripo_face = len(body_raw) > 0
         head_top_y = max(0.85, float(_tail_for("head")[1] - head_p[1]) + 0.35) if "head" in fbx_pos_m else 1.2
         part_anchors = {
-            "head_top": (0.0, head_top_y, 0.12),
-            "eye_center": (0.0, head_top_y * 0.36, 0.30),
-            "head_center": (0.0, head_top_y * 0.42, 0.05),
+            "head_top": (-0.033, head_top_y, 0.12),
+            "eye_center": (-0.033, 0.174, 0.34),
+            "head_center": (-0.033, 0.24, 0.05),
         }
 
     return LoadedFBXModel(
@@ -1412,4 +1462,6 @@ def load_fbx_model(path: Path) -> LoadedFBXModel:
         eye_open_primitives={k: _merge_primitives(v) for k, v in eye_open_raw.items()},
         facial_parts=facial_parts,
         part_anchors=part_anchors,
+        has_tripo_face=has_tripo_face,
+        head_origin=(float(head_p[0]), float(head_p[1]), float(head_p[2])),
     )

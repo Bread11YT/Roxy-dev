@@ -103,7 +103,7 @@ class CompanionAnimator:
 
         self._next_blink_t: float = 2.6
         self._blink_timer: float = -1.0
-        self._blink_duration: float = 0.22
+        self._blink_duration: float = 0.11
         self._double_blink_queued: bool = False
 
         self._forced_mood: str = "auto"
@@ -353,15 +353,11 @@ class CompanionAnimator:
         self.state.look_x += (gx - self.state.look_x) * lerp
         self.state.look_y += (gy - self.state.look_y) * lerp
 
-        # Natural blinking
+        # Natural short single blinking
         if self._blink_timer < 0.0 and t >= self._next_blink_t:
             self._blink_timer = 0.0
-            if not self._double_blink_queued and random.random() < 0.22:
-                self._double_blink_queued = True
-                self._next_blink_t = t + 0.28
-            else:
-                self._double_blink_queued = False
-                self._next_blink_t = t + random.uniform(2.4, 5.8)
+            self._double_blink_queued = False
+            self._next_blink_t = t + random.uniform(2.6, 6.2)
 
         if self._blink_timer >= 0.0:
             self._blink_timer += dt
@@ -370,8 +366,7 @@ class CompanionAnimator:
                 self._blink_timer = -1.0
                 self.state.blink = 0.0
             else:
-                # Quick close (0..0.4), brief hold, smooth open (0.5..1.0)
-                self.state.blink = math.sin(min(1.0, u) * math.pi) ** 0.75
+                self.state.blink = math.sin(min(1.0, u) * math.pi) ** 1.35
         else:
             self.state.blink = 0.0
 
