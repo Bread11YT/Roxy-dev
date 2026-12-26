@@ -24,6 +24,7 @@ from src.companion_window import CompanionWindow
 from src.config import (
     DEFAULT_QUICK_ACCESS_IDS,
     MODEL_3D_PATH,
+    QUICK_ACCESS_ITEMS,
     CompanionSettings,
     load_settings,
     normalize_quick_access_items,
@@ -40,7 +41,12 @@ from src.skeleton import (
     canonical_bone_name,
     load_gltf_animations,
 )
-from src.widgets import CharacterSelectDialog, QuickAccessConfigDialog, QuickAccessPanel
+from src.widgets import (
+    CharacterSelectDialog,
+    QuickAccessConfigDialog,
+    QuickAccessPanel,
+    render_quick_access_pixmap,
+)
 
 SCRATCH_DIR = ROOT / "_verify"
 
@@ -577,14 +583,28 @@ class CompanionTests(unittest.TestCase):
         panel.grab().save(str(SCRATCH_DIR / "quick_panel_verify.png"))
         panel.close()
 
+        # Every catalog function renders a non-empty custom vector icon
+        for item in QUICK_ACCESS_ITEMS:
+            pm = render_quick_access_pixmap(item.id, 40)
+            self.assertFalse(pm.isNull())
+            img = pm.toImage()
+            non_empty = any(
+                QColor.fromRgba(img.pixel(x, y)).alpha() > 30
+                for y in range(0, 40, 2)
+                for x in range(0, 40, 2)
+            )
+            self.assertTrue(non_empty, f"Blank icon rendered for {item.id}")
+
         dlg = QuickAccessConfigDialog(["wave", "notes"])
         emitted: list[list[str]] = []
         dlg.items_changed.connect(emitted.append)
         self.assertEqual(dlg.selected_ids(), ["wave", "notes"])
+        self.assertEqual(len(dlg._tiles), len(QUICK_ACCESS_ITEMS))
 
-        # Toggling checkboxes updates live without closing the dialog
-        dlg._checkboxes["music"].setChecked(True)
-        self.assertTrue(dlg.isVisible() or not dlg.result())
+        # Toggling square tiles updates live without closing the dialog
+        dlg.set_item_selected("music", True)
+        self.assertTrue(dlg._tiles["music"].is_selected())
+        self.assertFalse(dlg.result())
         self.assertEqual(emitted[-1], ["wave", "notes", "music"])
 
         dlg.btn_clear.click()
