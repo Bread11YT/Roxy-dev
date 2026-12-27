@@ -315,6 +315,10 @@ void main() {
     if (uHasBaseColorTex > 0.5) {
         vec3 tex_srgb = texture(uBaseColorTex, uv).rgb;
         if (uTripoFace > 0.5) {
+            // Recover fine lines lost to trilinear filtering, retaining mipmaps.
+            vec3 detail = texture(uBaseColorTex, uv, -0.55).rgb;
+            vec3 coarse = texture(uBaseColorTex, uv, 0.75).rgb;
+            tex_srgb = clamp(detail + clamp((detail - coarse) * 0.32, -0.045, 0.045), 0.0, 1.0);
             apply_tripo_face(tex_srgb, rough, eye_flat_n);
         }
         albedo *= pow(max(tex_srgb, vec3(0.0)), vec3(2.2));

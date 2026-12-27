@@ -987,11 +987,11 @@ def _reskin_tripo_toast_bag(
         tri_has_arm = np.any((arm_w_all > 0.01)[tris], axis=1)
         bridge = tri_has_bag & tri_has_arm
         arm_skirt_bridge = (
-            np.any((arm_w_all > 0.25)[tris], axis=1)
-            & np.any(((arm_w_all < 0.05) & ~v_is_bag_or_strap)[tris], axis=1)
-            & (pos[tris, 1].mean(axis=1) < 3.72)
+            np.any((arm_w_all > 0.01)[tris], axis=1)
+            & np.any(((arm_w_all <= 0.01) & ~v_is_bag_or_strap)[tris], axis=1)
+            & (pos[tris, 1].mean(axis=1) < 3.78)
             & (pos[tris, 0].mean(axis=1) > -0.78)
-            & (pos[tris, 0].mean(axis=1) < -0.46)
+            & (pos[tris, 0].mean(axis=1) < -0.40)
         )
         # Preserve sleeve-side seam triangles (2 arm verts + 1 bag vert) by splitting their bag vertex onto the arm
         # tucked slightly behind (-Z) so neither the bag nor the sleeve gets a missing cutout.
@@ -1060,7 +1060,35 @@ def _reskin_tripo_toast_bag(
             prim.indices = tris[~drop].ravel().astype(np.uint32)
         else:
             prim.indices = tris.ravel().astype(np.uint32)
+        # Split the rigid pouch from the skirt at the triangle level. Keep
+        # the strap flexible and preserve the original UVs on both sides.
+        faces = prim.indices.reshape(-1, 3)
+        bag_weight = np.where(prim.joints == toast_idx, prim.weights, 0).sum(axis=1)
+        w = bag_weight[faces]
+        mixed = (np.ptp(w, axis=1) > 0.65) & (prim.pos[faces, 1].mean(axis=1) < 3.49)
+        if mixed.any():
+            rows = np.flatnonzero(mixed)
+            corners = faces[rows]
+            rigid = w[rows] > 0.5
+            minority = rigid != (rigid.sum(axis=1, keepdims=True) >= 2)
+            row, slot = np.nonzero(minority)
+            source = corners[row, slot]
+            # Copy skinning from the nearest of the two majority corners.
+            dist = np.linalg.norm(prim.pos[corners] - prim.pos[source, None], axis=2)
+            dist[minority] = np.inf
+            donor = corners[row, dist.argmin(axis=1)]
+            faces[rows, slot] = len(prim.pos) + row
+            for attr in ("pos", "norm", "col", "uv", "face_data", "joints", "weights"):
+                data = getattr(prim, attr)
+                if data is not None:
+                    ids = donor if attr in ("joints", "weights") else source
+                    setattr(prim, attr, np.concatenate((data, data[ids])))
+            cols = np.concatenate((cols, cols[source]))
         _cap_sleeve_seam_holes(prim, arm_ids, cols, bone_index_by_name)
+        # Seal the exposed jacket underneath separately so its center follows the hips.
+        torso = [bone_index_by_name[n] for n in ("hips", "spine", "spine1", "chest")
+                 if n in bone_index_by_name]
+        _cap_sleeve_seam_holes(prim, torso, cols, bone_index_by_name, lining=True)
 
 
 def _cap_sleeve_seam_holes(
@@ -1068,13 +1096,17 @@ def _cap_sleeve_seam_holes(
     arm_ids: list[int],
     cols: np.ndarray,
     bone_index_by_name: dict[str, int],
+    *, lining: bool = False,
 ) -> None:
     """Seal open boundary loops on the right sleeve left where Tripo fused it to the bag/torso."""
     from collections import Counter, defaultdict
 
     tris = prim.indices.reshape(-1, 3)
     arm_w = np.where(np.isin(prim.joints.astype(int), arm_ids), prim.weights, 0.0).sum(axis=1)
-    arm_tris = tris[np.all(arm_w[tris] > 0.5, axis=1)]
+    # Count both sides of the actual cut, including blended elbow vertices.
+    # Filtering by weight first creates false boundaries inside intact fabric.
+    local = (prim.pos[:, 0] < -0.35) & (prim.pos[:, 1] > 3.07) & (prim.pos[:, 1] < 3.83)
+    arm_tris = tris[np.any(local[tris], axis=1)]
     if len(arm_tris) < 3:
         return
 
@@ -1101,13 +1133,15 @@ def _cap_sleeve_seam_holes(
         pa = prim.pos[uid_rep[ua]]
         pb = prim.pos[uid_rep[ub]]
         if not (
-            -0.84 < pa[0] < -0.40
-            and -0.84 < pb[0] < -0.40
-            and 3.08 < pa[1] < 3.72
-            and 3.08 < pb[1] < 3.72
+            -0.84 < pa[0] < -0.36
+            and -0.84 < pb[0] < -0.36
+            and 3.08 < pa[1] < 3.82
+            and 3.08 < pb[1] < 3.82
             and -0.28 < pa[2] < 0.34
             and -0.28 < pb[2] < 0.34
         ):
+            continue
+        if not lining and min(arm_w[uid_rep[ua]], arm_w[uid_rep[ub]]) < 0.01:
             continue
         seam_edges.append((ua, ub))
         adj[ua].append(ub)
@@ -1139,6 +1173,8 @@ def _cap_sleeve_seam_holes(
     if not edge_comps:
         return
 
+    if len(cols) < len(prim.pos):
+        cols = np.pad(cols, ((0, len(prim.pos) - len(cols)), (0, 0)))
     r, g, b = cols[:, 0], cols[:, 1], cols[:, 2]
     cream_mask = (
         (r > 210)
@@ -1157,7 +1193,7 @@ def _cap_sleeve_seam_holes(
     else:
         uv_ref = np.array([0.0, 0.0], dtype=np.float32)
 
-    lower_arm_idx = float(bone_index_by_name.get("rightLowerArm", arm_ids[0]))
+    lower_arm_idx = float(arm_ids[0] if lining else bone_index_by_name.get("rightLowerArm", arm_ids[0]))
     new_pos: list[np.ndarray] = []
     new_norm: list[np.ndarray] = []
     new_uv: list[np.ndarray] = []
@@ -1188,7 +1224,7 @@ def _cap_sleeve_seam_holes(
             mean_n = np.array([1.0, 0.0, 0.2], dtype=np.float32)
             mean_n /= float(np.linalg.norm(mean_n))
 
-        n_bands = 1 if y_span < 0.14 else max(2, min(6, int(round(y_span / 0.09))))
+        n_bands = 1 if lining or y_span < 0.14 else max(2, min(6, int(round(y_span / 0.09))))
         u_to_band: dict[int, int] = {}
         band_nodes: list[list[int]] = [[] for _ in range(n_bands)]
         for u_val, r_idx in zip(u_list, reps):
@@ -1213,7 +1249,7 @@ def _cap_sleeve_seam_holes(
             g_arr = np.asarray(grp, dtype=np.int32)
             cp = prim.pos[g_arr].mean(axis=0).astype(np.float32)
             if n_bands == 1:
-                cp = cp + mean_n * 0.012
+                cp = cp + mean_n * 0.012 if not lining else cp
             elif float(pts[:, 2].min()) < 0.05:
                 # Gently tuck inner-wall spine slightly inward inside the sleeve tube so it stays clean behind the bag
                 cp[0] = min(float(cp[0]), float(prim.pos[g_arr, 0].mean()) - 0.008)
