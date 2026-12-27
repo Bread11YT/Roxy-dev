@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter, QVector3D
 from PySide6.QtWidgets import QApplication
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -377,6 +377,29 @@ class CompanionTests(unittest.TestCase):
                     ep.drawImage((idx % 4) * cw, (idx // 4) * ch, full.copy(302, 105, cw, ch))
                 ep.end()
                 self.assertTrue(expr_sheet.save(str(SCRATCH_DIR / "tripo_face_expr_verify.png")))
+
+                # 3) Detached toast bag has independent toastBag bone/physics and doesn't follow right arm
+                self.assertIn("toastBag", r.skeleton.by_name)
+                self.assertIn("toast", r._part_anchors)
+                toast_local = QVector3D(*r._part_anchors["toast"])
+                st_rest = CompanionAnimator().state
+                r.render_image(st_rest, 864, 1152, 0.0, 0.0)
+                pt_rest = r._project_to_canvas(toast_local, r._last_toast_mat)
+                self.assertEqual(r.hit_zone(pt_rest), "toast")
+
+                st_arm = CompanionAnimator().state
+                st_arm.arm_left_deg = 50.0
+                st_arm.arm_left_elbow_deg = 40.0
+                r.render_image(st_arm, 864, 1152, 0.0, 0.0)
+                pt_arm = r._project_to_canvas(toast_local, r._last_toast_mat)
+                self.assertLess(abs(pt_arm.x() - pt_rest.x()), 1.0)
+
+                st_swing = CompanionAnimator().state
+                st_swing.toast_swing_deg = -14.0
+                r.render_image(st_swing, 864, 1152, 0.0, 0.0)
+                pt_swing = r._project_to_canvas(toast_local, r._last_toast_mat)
+                self.assertGreater(abs(pt_swing.x() - pt_rest.x()), 8.0)
+                self.assertEqual(r.hit_zone(pt_swing), "toast")
         finally:
             r.cleanup()
 

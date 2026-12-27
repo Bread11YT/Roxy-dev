@@ -829,6 +829,476 @@ def _annotate_tripo_face(prim: LoadedPrimitive, head_pos: tuple[float, float, fl
     prim.face_data = fd
 
 
+def _reskin_tripo_toast_bag(
+    prim: LoadedPrimitive,
+    bone_index_by_name: dict[str, int],
+    tex_path: Path | None,
+) -> None:
+    """Detach the crossbody toast bag & strap from arm/leg bones and bind them to `toastBag` physics."""
+    if "toastBag" not in bone_index_by_name or "hips" not in bone_index_by_name:
+        return
+    pos = prim.pos
+    if tex_path is not None and tex_path.is_file() and prim.uv is not None:
+        from PIL import Image
+
+        img = Image.open(tex_path).convert("RGB")
+        tw, th = img.size
+        tarr = np.array(img)
+        tx = np.clip((prim.uv[:, 0] * tw).astype(int), 0, tw - 1)
+        ty = np.clip(((1.0 - prim.uv[:, 1]) * th).astype(int), 0, th - 1)
+        cols = tarr[ty, tx]
+    else:
+        cols = np.full((len(pos), 3), 150, dtype=np.uint8)
+
+    r, g, b = cols[:, 0], cols[:, 1], cols[:, 2]
+
+    # 1) Toast bag mask (front of skirt, detached from right sleeve cuff & skirt pleats)
+    # Tilted left/bottom bounds follow the bag's natural angle so lower-left crust isn't left on the arm
+    # and skirt pleats below y=2.94 aren't dragged along.
+    x_bag_left = -0.754 + 0.225 * np.clip(pos[:, 1] - 3.04, 0.0, 0.40)
+    y_bag_bot = 2.940 + 0.045 * np.clip((-0.35 - pos[:, 0]) / 0.35, 0.0, 1.0)
+    z_bag_min = np.where(pos[:, 1] < 3.16, 0.205, np.where(pos[:, 1] < 3.34, 0.218, 0.232))
+    # Exclude only the outer cream sleeve edge if it pokes slightly inside x_bag_left on the back side
+    is_sleeve = (
+        (pos[:, 1] >= 3.18)
+        & (pos[:, 0] < (x_bag_left + 0.014))
+        & (pos[:, 2] < 0.265)
+        & (r > 180)
+        & (g > 150)
+        & (b > 95)
+    )
+    z_skirt_front = 0.26 + 0.14 * np.clip((pos[:, 0] + 0.62) / 0.44, 0.0, 1.0)
+    is_skirt_dark = (pos[:, 0] > -0.54) & (r < 95) & (g < 72) & (b < 55) & (pos[:, 2] < z_skirt_front)
+    bag_box = (
+        (pos[:, 0] > x_bag_left)
+        & (pos[:, 0] < -0.175)
+        & (pos[:, 1] > y_bag_bot)
+        & (pos[:, 1] < 3.49)
+        & (pos[:, 2] > z_bag_min)
+    )
+    bag_mask = bag_box & ~is_sleeve & ~is_skirt_dark
+
+    # 2) Diagonal crossbody strap from D-ring (-0.17, 3.42) up to left shoulder (+0.47, 4.62)
+    dx = pos[:, 0] - (-0.17)
+    dy = pos[:, 1] - 3.42
+    ux, uy = 0.64, 1.20
+    t_strap = (dx * ux + dy * uy) / (ux * ux + uy * uy)
+    perp = np.hypot(dx - t_strap * ux, dy - t_strap * uy)
+    is_jacket_or_skin = (r > 195) & (g > 165) & (b > 125)
+    strap_mask = (
+        (~bag_mask)
+        & (t_strap >= -0.06)
+        & (t_strap <= 0.94)
+        & (perp < 0.075)
+        & (pos[:, 2] > (0.45 - 0.11 * t_strap))
+        & ~is_jacket_or_skin
+    )
+
+    toast_idx = float(bone_index_by_name["toastBag"])
+    hips_idx = float(bone_index_by_name["hips"])
+    spine_idx = float(bone_index_by_name.get("spine", hips_idx))
+    chest_idx = float(bone_index_by_name.get("chest", spine_idx))
+
+    # Strip any stray arm weights across ALL 4 slots on torso/skirt/bag vertices (front & back)
+    # where Mixamo proximity spilled rightUpperArm/rightLowerArm onto the hip, skirt pleats, and bag.
+    arm_ids = [
+        bone_index_by_name[n]
+        for n in ("rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand")
+        if n in bone_index_by_name
+    ]
+    if arm_ids:
+        cream_sleeve_keep = (
+            (~bag_mask)
+            & (~strap_mask)
+            & (pos[:, 1] > 3.10)
+            & (pos[:, 1] < 3.58)
+            & (pos[:, 0] < -0.55)
+            & (pos[:, 2] < 0.24)
+            & (r > 180)
+            & (g > 145)
+            & (b > 90)
+        )
+        torso_hip_zone = (
+            ((pos[:, 0] > -0.62) & (pos[:, 1] > 2.55) & (pos[:, 1] < 3.56))
+            | ((pos[:, 0] > -0.55) & (pos[:, 1] >= 3.56) & (pos[:, 1] < 3.66))
+            | ((pos[:, 0] > -0.74) & (pos[:, 1] > 2.55) & (pos[:, 1] < 3.02))
+            | bag_mask
+            | strap_mask
+        ) & ~cream_sleeve_keep
+        arm_slot_mask = np.isin(prim.joints.astype(int), arm_ids) & torso_hip_zone[:, None]
+        if np.any(arm_slot_mask):
+            prim.weights = np.where(arm_slot_mask, 0.0, prim.weights)
+            row_sum = prim.weights.sum(axis=1)
+            zero_rows = torso_hip_zone & (row_sum < 1e-6)
+            if np.any(zero_rows):
+                prim.joints[zero_rows, 0] = hips_idx
+                prim.weights[zero_rows, 0] = 1.0
+                row_sum[zero_rows] = 1.0
+            need_norm = torso_hip_zone & (row_sum > 1e-6)
+            prim.weights[need_norm] /= row_sum[need_norm, None]
+
+    if np.any(bag_mask):
+        n_b = int(bag_mask.sum())
+        prim.joints[bag_mask] = np.column_stack(
+            [
+                np.full(n_b, toast_idx, dtype=np.float32),
+                np.zeros(n_b, dtype=np.float32),
+                np.zeros(n_b, dtype=np.float32),
+                np.zeros(n_b, dtype=np.float32),
+            ]
+        )
+        prim.weights[bag_mask] = np.column_stack(
+            [
+                np.ones(n_b, dtype=np.float32),
+                np.zeros(n_b, dtype=np.float32),
+                np.zeros(n_b, dtype=np.float32),
+                np.zeros(n_b, dtype=np.float32),
+            ]
+        )
+
+    if np.any(strap_mask):
+        n_s = int(strap_mask.sum())
+        w_sb = 1.0 - _smoothstep_arr(t_strap[strap_mask], 0.04, 0.84)
+        ys = pos[strap_mask, 1]
+        torso_idx = np.where(ys < 3.70, hips_idx, np.where(ys < 4.18, spine_idx, chest_idx)).astype(np.float32)
+        prim.joints[strap_mask] = np.column_stack(
+            [
+                np.full(n_s, toast_idx, dtype=np.float32),
+                torso_idx,
+                np.zeros(n_s, dtype=np.float32),
+                np.zeros(n_s, dtype=np.float32),
+            ]
+        )
+        prim.weights[strap_mask] = np.column_stack(
+            [
+                w_sb,
+                1.0 - w_sb,
+                np.zeros(n_s, dtype=np.float32),
+                np.zeros(n_s, dtype=np.float32),
+            ]
+        )
+
+    # Sever hidden bridge triangles shared between the right arm/sleeve and the toast bag/strap or lower torso/skirt
+    if arm_ids and len(prim.indices) >= 3:
+        tris = prim.indices.reshape(-1, 3)
+        arm_w_all = np.where(np.isin(prim.joints.astype(int), arm_ids), prim.weights, 0.0).sum(axis=1)
+        v_is_bag_or_strap = bag_mask | strap_mask
+        tri_has_bag = np.any(v_is_bag_or_strap[tris], axis=1)
+        tri_has_arm = np.any((arm_w_all > 0.01)[tris], axis=1)
+        bridge = tri_has_bag & tri_has_arm
+        arm_skirt_bridge = (
+            np.any((arm_w_all > 0.25)[tris], axis=1)
+            & np.any(((arm_w_all < 0.05) & ~v_is_bag_or_strap)[tris], axis=1)
+            & (pos[tris, 1].mean(axis=1) < 3.72)
+            & (pos[tris, 0].mean(axis=1) > -0.78)
+            & (pos[tris, 0].mean(axis=1) < -0.46)
+        )
+        # Preserve sleeve-side seam triangles (2 arm verts + 1 bag vert) by splitting their bag vertex onto the arm
+        # tucked slightly behind (-Z) so neither the bag nor the sleeve gets a missing cutout.
+        if np.any(bridge):
+            r_col, g_col, b_col = cols[:, 0], cols[:, 1], cols[:, 2]
+            cream_mask_uv = (
+                (r_col > 210)
+                & (g_col > 175)
+                & (b_col > 115)
+                & (pos[:, 0] > -0.84)
+                & (pos[:, 0] < -0.68)
+                & (pos[:, 1] > 3.18)
+                & (pos[:, 1] < 3.48)
+                & (pos[:, 2] > 0.14)
+            )
+            uv_cream_ref = (
+                prim.uv[int(np.where(cream_mask_uv)[0][0])].copy()
+                if prim.uv is not None and np.any(cream_mask_uv)
+                else None
+            )
+            clone_pos: list[np.ndarray] = []
+            clone_norm: list[np.ndarray] = []
+            clone_uv: list[np.ndarray] = []
+            clone_j: list[np.ndarray] = []
+            clone_w: list[np.ndarray] = []
+            base_c = len(prim.pos)
+            keep_converted = np.zeros(len(tris), dtype=bool)
+            for ti in np.where(bridge)[0]:
+                t = tris[ti]
+                arm_slots = [k for k in range(3) if arm_w_all[t[k]] > 0.5]
+                bag_slots = [k for k in range(3) if v_is_bag_or_strap[t[k]]]
+                if len(arm_slots) == 2 and len(bag_slots) == 1:
+                    av = t[arm_slots[0]]
+                    bv = t[bag_slots[0]]
+                    if pos[av, 1] > 3.10 and pos[av, 0] < -0.58:
+                        np_pos = pos[bv].copy()
+                        np_pos[2] -= 0.010
+                        clone_pos.append(np_pos)
+                        clone_norm.append(prim.norm[av].copy())
+                        if prim.uv is not None:
+                            if r_col[bv] > 190 and g_col[bv] > 155 and b_col[bv] > 95:
+                                clone_uv.append(prim.uv[bv].copy())
+                            elif uv_cream_ref is not None:
+                                clone_uv.append(uv_cream_ref)
+                            else:
+                                clone_uv.append(prim.uv[av].copy())
+                        clone_j.append(prim.joints[av].copy())
+                        clone_w.append(prim.weights[av].copy())
+                        tris[ti, bag_slots[0]] = base_c + len(clone_pos) - 1
+                        keep_converted[ti] = True
+            if clone_pos:
+                n_cl = len(clone_pos)
+                prim.pos = np.vstack([prim.pos, np.asarray(clone_pos, dtype=np.float32)])
+                prim.norm = np.vstack([prim.norm, np.asarray(clone_norm, dtype=np.float32)])
+                prim.col = np.vstack([prim.col, np.ones((n_cl, 4), dtype=np.float32)])
+                prim.joints = np.vstack([prim.joints, np.asarray(clone_j, dtype=np.float32)])
+                prim.weights = np.vstack([prim.weights, np.asarray(clone_w, dtype=np.float32)])
+                if prim.uv is not None:
+                    prim.uv = np.vstack([prim.uv, np.asarray(clone_uv, dtype=np.float32)])
+                if prim.face_data is not None:
+                    prim.face_data = np.vstack([prim.face_data, np.zeros((n_cl, 4), dtype=np.float32)])
+                cols = np.vstack([cols, np.tile(np.array([[220, 190, 128]], dtype=np.uint8), (n_cl, 1))])
+                bridge &= ~keep_converted
+        drop = bridge | arm_skirt_bridge
+        if np.any(drop):
+            prim.indices = tris[~drop].ravel().astype(np.uint32)
+        else:
+            prim.indices = tris.ravel().astype(np.uint32)
+        _cap_sleeve_seam_holes(prim, arm_ids, cols, bone_index_by_name)
+
+
+def _cap_sleeve_seam_holes(
+    prim: LoadedPrimitive,
+    arm_ids: list[int],
+    cols: np.ndarray,
+    bone_index_by_name: dict[str, int],
+) -> None:
+    """Seal open boundary loops on the right sleeve left where Tripo fused it to the bag/torso."""
+    from collections import Counter, defaultdict
+
+    tris = prim.indices.reshape(-1, 3)
+    arm_w = np.where(np.isin(prim.joints.astype(int), arm_ids), prim.weights, 0.0).sum(axis=1)
+    arm_tris = tris[np.all(arm_w[tris] > 0.5, axis=1)]
+    if len(arm_tris) < 3:
+        return
+
+    keys = np.round(prim.pos * 10000.0).astype(np.int64)
+    _, uid_rep, v_to_uid = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+
+    edge_cnt: Counter[tuple[int, int]] = Counter()
+    edge_dir: dict[tuple[int, int], tuple[int, int]] = {}
+    for t in arm_tris:
+        u0, u1, u2 = int(v_to_uid[t[0]]), int(v_to_uid[t[1]]), int(v_to_uid[t[2]])
+        if u0 == u1 or u1 == u2 or u2 == u0:
+            continue
+        for ua, ub in ((u0, u1), (u1, u2), (u2, u0)):
+            key = (ua, ub) if ua < ub else (ub, ua)
+            edge_cnt[key] += 1
+            edge_dir[key] = (ua, ub)
+
+    seam_edges: list[tuple[int, int]] = []
+    adj: dict[int, list[int]] = defaultdict(list)
+    for key, cnt in edge_cnt.items():
+        if cnt != 1:
+            continue
+        ua, ub = edge_dir[key]
+        pa = prim.pos[uid_rep[ua]]
+        pb = prim.pos[uid_rep[ub]]
+        if not (
+            -0.84 < pa[0] < -0.40
+            and -0.84 < pb[0] < -0.40
+            and 3.08 < pa[1] < 3.72
+            and 3.08 < pb[1] < 3.72
+            and -0.28 < pa[2] < 0.34
+            and -0.28 < pb[2] < 0.34
+        ):
+            continue
+        seam_edges.append((ua, ub))
+        adj[ua].append(ub)
+        adj[ub].append(ua)
+
+    if len(seam_edges) < 3:
+        return
+
+    seen: set[int] = set()
+    edge_comps: list[list[tuple[int, int]]] = []
+    for start in list(adj):
+        if start in seen:
+            continue
+        comp_nodes: set[int] = set()
+        stack = [start]
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            comp_nodes.add(cur)
+            for nb in adj[cur]:
+                if nb not in seen:
+                    stack.append(nb)
+        comp_edges = [e for e in seam_edges if e[0] in comp_nodes]
+        if len(comp_edges) >= 3:
+            edge_comps.append(comp_edges)
+
+    if not edge_comps:
+        return
+
+    r, g, b = cols[:, 0], cols[:, 1], cols[:, 2]
+    cream_mask = (
+        (r > 210)
+        & (g > 175)
+        & (b > 115)
+        & (prim.pos[:, 0] > -0.84)
+        & (prim.pos[:, 0] < -0.68)
+        & (prim.pos[:, 1] > 3.18)
+        & (prim.pos[:, 1] < 3.48)
+        & (prim.pos[:, 2] > 0.14)
+    )
+    if prim.uv is not None and np.any(cream_mask):
+        uv_ref = prim.uv[int(np.where(cream_mask)[0][0])].copy()
+    elif prim.uv is not None:
+        uv_ref = prim.uv[uid_rep[seam_edges[0][0]]].copy()
+    else:
+        uv_ref = np.array([0.0, 0.0], dtype=np.float32)
+
+    lower_arm_idx = float(bone_index_by_name.get("rightLowerArm", arm_ids[0]))
+    new_pos: list[np.ndarray] = []
+    new_norm: list[np.ndarray] = []
+    new_uv: list[np.ndarray] = []
+    new_joints: list[np.ndarray] = []
+    new_weights: list[np.ndarray] = []
+    new_tris: list[tuple[int, int, int]] = []
+    base_v = len(prim.pos)
+
+    def _cream_uv(vidx: int) -> np.ndarray:
+        if prim.uv is None:
+            return uv_ref
+        if r[vidx] > 190 and g[vidx] > 155 and b[vidx] > 95:
+            return prim.uv[vidx]
+        return uv_ref
+
+    for comp_edges in edge_comps:
+        u_list = sorted({u for e in comp_edges for u in e})
+        reps = uid_rep[u_list]
+        pts = prim.pos[reps]
+        y_min = float(pts[:, 1].min())
+        y_max = float(pts[:, 1].max())
+        y_span = y_max - y_min
+        mean_n = prim.norm[reps].mean(axis=0).astype(np.float32)
+        n_len = float(np.linalg.norm(mean_n))
+        if n_len > 1e-5:
+            mean_n /= n_len
+        else:
+            mean_n = np.array([1.0, 0.0, 0.2], dtype=np.float32)
+            mean_n /= float(np.linalg.norm(mean_n))
+
+        n_bands = 1 if y_span < 0.14 else max(2, min(6, int(round(y_span / 0.09))))
+        u_to_band: dict[int, int] = {}
+        band_nodes: list[list[int]] = [[] for _ in range(n_bands)]
+        for u_val, r_idx in zip(u_list, reps):
+            if n_bands == 1 or y_span < 1e-5:
+                b_idx = 0
+            else:
+                b_idx = min(n_bands - 1, max(0, int(((float(prim.pos[r_idx, 1]) - y_min) / y_span) * n_bands)))
+            u_to_band[u_val] = b_idx
+            band_nodes[b_idx].append(int(r_idx))
+
+        # Ensure every band has valid position and arm-only skinning weights matching local vertices
+        band_cpos: list[np.ndarray] = []
+        band_cj: list[np.ndarray] = []
+        band_cw: list[np.ndarray] = []
+        all_center = pts.mean(axis=0).astype(np.float32)
+        for bi in range(n_bands):
+            grp = band_nodes[bi]
+            if not grp:
+                # Borrow nearest populated band
+                nearest = min((k for k in range(n_bands) if band_nodes[k]), key=lambda k: abs(k - bi))
+                grp = band_nodes[nearest]
+            g_arr = np.asarray(grp, dtype=np.int32)
+            cp = prim.pos[g_arr].mean(axis=0).astype(np.float32)
+            if n_bands == 1:
+                cp = cp + mean_n * 0.012
+            elif float(pts[:, 2].min()) < 0.05:
+                # Gently tuck inner-wall spine slightly inward inside the sleeve tube so it stays clean behind the bag
+                cp[0] = min(float(cp[0]), float(prim.pos[g_arr, 0].mean()) - 0.008)
+                if float(cp[1]) < 3.55:
+                    cp[0] = min(float(cp[0]), -0.64)
+                cp[2] = float(prim.pos[g_arr, 2].mean()) * 0.65 + float(all_center[2]) * 0.35
+            band_cpos.append(cp)
+
+            w_acc: dict[int, float] = {}
+            for rv in grp:
+                for jv, wv in zip(prim.joints[rv], prim.weights[rv]):
+                    ji = int(jv)
+                    if wv > 1e-4 and ji in arm_ids:
+                        w_acc[ji] = w_acc.get(ji, 0.0) + float(wv)
+            if w_acc:
+                top4 = sorted(w_acc.items(), key=lambda kv: kv[1], reverse=True)[:4]
+                tot = sum(v for _, v in top4)
+                j4 = [float(k) for k, _ in top4] + [0.0] * (4 - len(top4))
+                w4 = [float(v / tot) for _, v in top4] + [0.0] * (4 - len(top4))
+            else:
+                j4 = [lower_arm_idx, 0.0, 0.0, 0.0]
+                w4 = [1.0, 0.0, 0.0, 0.0]
+            band_cj.append(np.asarray(j4, dtype=np.float32))
+            band_cw.append(np.asarray(w4, dtype=np.float32))
+
+        def _emit_tri(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray,
+                      uv0: np.ndarray, uv1: np.ndarray, uv2: np.ndarray,
+                      j0: np.ndarray, j1: np.ndarray, j2: np.ndarray,
+                      w0: np.ndarray, w1: np.ndarray, w2: np.ndarray) -> None:
+            tri_n = np.cross(p1 - p0, p2 - p0).astype(np.float32)
+            tn_len = float(np.linalg.norm(tri_n))
+            if tn_len > 1e-6:
+                tri_n /= tn_len
+                if float(np.dot(tri_n, mean_n)) < 0.0:
+                    tri_n = -tri_n
+            else:
+                tri_n = mean_n
+            sn = tri_n * 0.45 + mean_n * 0.55
+            sn /= max(1e-6, float(np.linalg.norm(sn)))
+            i0 = base_v + len(new_pos)
+            new_pos.extend([p0, p1, p2])
+            new_norm.extend([sn, sn, sn])
+            new_uv.extend([uv0, uv1, uv2])
+            new_joints.extend([j0, j1, j2])
+            new_weights.extend([w0, w1, w2])
+            new_tris.append((i0, i0 + 1, i0 + 2))
+
+        for ua, ub in comp_edges:
+            ra = int(uid_rep[ua])
+            rb = int(uid_rep[ub])
+            ba = u_to_band[ua]
+            bb = u_to_band[ub]
+            _emit_tri(
+                prim.pos[rb], prim.pos[ra], band_cpos[ba],
+                uv_ref, uv_ref, uv_ref,
+                prim.joints[rb], prim.joints[ra], band_cj[ba],
+                prim.weights[rb], prim.weights[ra], band_cw[ba],
+            )
+            if ba != bb:
+                step = 1 if bb > ba else -1
+                for m_idx in range(ba, bb, step):
+                    n_idx = m_idx + step
+                    _emit_tri(
+                        prim.pos[rb], band_cpos[m_idx], band_cpos[n_idx],
+                        uv_ref, uv_ref, uv_ref,
+                        prim.joints[rb], band_cj[m_idx], band_cj[n_idx],
+                        prim.weights[rb], band_cw[m_idx], band_cw[n_idx],
+                    )
+
+    if not new_tris:
+        return
+
+    n_add = len(new_pos)
+    prim.pos = np.vstack([prim.pos, np.asarray(new_pos, dtype=np.float32)])
+    prim.norm = np.vstack([prim.norm, np.asarray(new_norm, dtype=np.float32)])
+    prim.col = np.vstack([prim.col, np.ones((n_add, 4), dtype=np.float32)])
+    prim.joints = np.vstack([prim.joints, np.asarray(new_joints, dtype=np.float32)])
+    prim.weights = np.vstack([prim.weights, np.asarray(new_weights, dtype=np.float32)])
+    if prim.uv is not None:
+        prim.uv = np.vstack([prim.uv, np.asarray(new_uv, dtype=np.float32)])
+    if prim.face_data is not None:
+        prim.face_data = np.vstack([prim.face_data, np.zeros((n_add, 4), dtype=np.float32)])
+    prim.indices = np.concatenate([prim.indices, np.asarray(new_tris, dtype=np.uint32).ravel()])
+
+
 def _resolve_fbx_texture(fbx_path: Path, rel_name: str, abs_name: str) -> Path | None:
     """Resolve an FBX Texture file reference relative to the FBX file or its `.fbm` folder."""
     base_dir = fbx_path.parent
@@ -1148,6 +1618,9 @@ def load_fbx_model(path: Path) -> LoadedFBXModel:
             ("baguette", "hips", (0.52, 3.40, 0.42), (0.68, 3.00, 0.45)),
         )
         bone_specs_list.extend(virtual_specs)
+    elif "hips" in fbx_pos_m:
+        # Virtual secondary bone anchored at the D-ring so the toast bag & strap swing freely
+        bone_specs_list.append(("toastBag", "hips", (-0.18, 3.44, 0.54), (-0.45, 3.15, 0.55)))
     bone_specs = tuple(bone_specs_list)
     bone_index_by_name = {b[0]: i for i, b in enumerate(bone_specs)}
 
@@ -1447,12 +1920,15 @@ def load_fbx_model(path: Path) -> LoadedFBXModel:
     else:
         for bp in body_raw:
             _annotate_tripo_face(bp, head_p)
+            tex_p = materials[bp.material_idx].base_color_tex if bp.material_idx < len(materials) else None
+            _reskin_tripo_toast_bag(bp, bone_index_by_name, tex_p)
         has_tripo_face = len(body_raw) > 0
         head_top_y = max(0.85, float(_tail_for("head")[1] - head_p[1]) + 0.35) if "head" in fbx_pos_m else 1.2
         part_anchors = {
             "head_top": (-0.033, head_top_y, 0.12),
             "eye_center": (-0.033, 0.174, 0.34),
             "head_center": (-0.033, 0.24, 0.05),
+            "toast": (-0.45, 3.16, 0.55),
         }
 
     return LoadedFBXModel(

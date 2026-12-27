@@ -584,7 +584,7 @@ class CompanionAnimator:
         self.state.arm_right_elbow_deg = arm_r_elbow
         self.state.arm_right_elbow_fwd_deg = arm_r_elbow_fwd
         self.state.arm_right_wrist_deg = arm_r_wrist
-        self.state.toast_swing_deg = max(-22.0, min(22.0, self.toast_spring.step(dt, toast_target)))
+        self.state.toast_swing_deg = max(-18.0, min(2.5, self.toast_spring.step(dt, toast_target)))
         self.state.baguette_swing_deg = max(-18.0, min(18.0, self.baguette_spring.step(dt, bag_target)))
 
         # Build humanoid skeletal pose from declarative keyframe clips + procedural/spring layers
@@ -690,7 +690,10 @@ class CompanionAnimator:
         pose.add("rightPigtail2", rot=(math.sin(t * 1.6 + 0.45) * 2.6, 0.0, -self.state.pigtail_left_deg * 0.55))
         pose.add("leftPigtail1", rot=(math.sin(t * 1.6 + 0.5) * 2.0, 0.0, -self.state.pigtail_right_deg * 0.65))
         pose.add("leftPigtail2", rot=(math.sin(t * 1.6 + 0.95) * 2.6, 0.0, -self.state.pigtail_right_deg * 0.55))
-        pose.add("toastBag", rot=(self.state.toast_swing_deg * 0.35, 0.0, self.state.toast_swing_deg))
+        pose.add(
+            "toastBag",
+            rot=(-abs(self.state.toast_swing_deg) * 0.35 - max(0.0, self.state.toast_swing_deg) * 1.1, 0.0, self.state.toast_swing_deg),
+        )
         pose.add("baguette", rot=(0.0, 0.0, self.state.baguette_swing_deg))
         pose.add("halo", rot=(0.0, math.sin(t * 0.85) * 4.5, 0.0), pos=(0.0, -self.state.halo_bob * 0.004, 0.0))
         if self._transition_pose is not None:
