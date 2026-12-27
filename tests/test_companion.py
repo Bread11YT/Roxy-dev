@@ -33,7 +33,6 @@ from src.config import (
 from src.physics import CompanionAnimator
 from src.renderer_3d import Character3DRenderer
 from src.rig_renderer import CharacterRigRenderer
-<<<<<<< HEAD
 from src.skeleton import (
     ANIMATION_CLIPS,
     BoneTransform,
@@ -47,10 +46,6 @@ from src.widgets import (
     MenuCustomizeDialog,
     render_menu_item_pixmap,
 )
-=======
-from src.skeleton import ANIMATION_CLIPS, BoneTransform, Skeleton, SkeletonPose
-from src.widgets import CharacterSelectDialog
->>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
 SCRATCH_DIR = ROOT / "_verify"
 
@@ -440,7 +435,6 @@ class CompanionTests(unittest.TestCase):
             elif cfg_file.exists():
                 cfg_file.unlink()
 
-<<<<<<< HEAD
     def test_rotation_crosses_angle_boundary_without_reversing(self) -> None:
         start = BoneTransform(rot=(5.0, 179.0, 2.0))
         end = BoneTransform(rot=(5.0, -179.0, 2.0))
@@ -548,53 +542,17 @@ class CompanionTests(unittest.TestCase):
             tmp_path.unlink(missing_ok=True)
 
         # Render full humanoid pose sheet (skeleton overlay, jump crouch, bow, high wave, cheer)
-=======
-    def test_skeleton_hierarchy_and_bone_poses(self) -> None:
-        skel = Skeleton()
-        self.assertGreaterEqual(len(skel.bones), 26)
-        # Identity pose produces exact identity skinning matrices
-        world0, skin0 = skel.compute_transforms(SkeletonPose())
-        self.assertEqual(world0.shape, (len(skel.bones), 4, 4))
-        for i in range(len(skel.bones)):
-            self.assertAlmostEqual(float(abs(skin0[i] - np.eye(4)).max()), 0.0, places=5)
-
-        # Every built-in animation clip samples cleanly across 0..1
-        for cname, clip in ANIMATION_CLIPS.items():
-            p0 = clip.sample(0.0)
-            p5 = clip.sample(0.5)
-            p1 = clip.sample(1.0)
-            self.assertIsInstance(p0, SkeletonPose, cname)
-            self.assertIsInstance(p5, SkeletonPose, cname)
-            self.assertIsInstance(p1, SkeletonPose, cname)
-
-        # Render bone-deformed poses + debug skeleton overlay to inspect visually
->>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         r = Character3DRenderer(MODEL_3D_PATH)
         try:
             scale = 0.48
             w = int(round(r.canvas_w * scale))
             h = int(round(r.canvas_h * scale))
-<<<<<<< HEAD
             poses = [
                 ("humanoid_bones", SkeletonPose(), True, -10.5),
                 ("jump_crouch", ANIMATION_CLIPS["jump"].sample(0.16), False, -22.0),
                 ("bow", ANIMATION_CLIPS["bow"].sample(0.45), False, -26.0),
                 ("high_wave", ANIMATION_CLIPS["wave"].sample(0.38), False, -10.5),
                 ("cheer", ANIMATION_CLIPS["cheer"].sample(0.22), False, -10.5),
-=======
-
-            crouch_pose = ANIMATION_CLIPS["jump"].sample(0.16)
-            bow_pose = ANIMATION_CLIPS["bow"].sample(0.45)
-            cheer_pose = ANIMATION_CLIPS["cheer"].sample(0.22)
-            dance_pose = ANIMATION_CLIPS["dance"].sample(0.50)
-
-            poses = [
-                ("bind_bones", SkeletonPose(), True, -10.5),
-                ("jump_crouch", crouch_pose, False, -22.0),
-                ("bow", bow_pose, False, -26.0),
-                ("cheer", cheer_pose, False, -10.5),
-                ("dance_groove", dance_pose, False, 14.0),
->>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
             ]
             sheet = QImage(w * len(poses), h, QImage.Format.Format_ARGB32)
             sheet.fill(QColor(24, 27, 35))
@@ -604,10 +562,7 @@ class CompanionTests(unittest.TestCase):
                 st = anim.state
                 st.mood = "happy"
                 st.mouth = "happy"
-<<<<<<< HEAD
                 st.blush_alpha = 0.9
-=======
->>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
                 st.halo_glow = 0.9
                 st.pose = pose
                 r.show_bones = show_b
@@ -619,16 +574,11 @@ class CompanionTests(unittest.TestCase):
                 sp.drawImage(idx * w, 0, frame)
             sp.end()
             SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
-<<<<<<< HEAD
             out_path = SCRATCH_DIR / "qt_render_3d_humanoid.png"
-=======
-            out_path = SCRATCH_DIR / "qt_render_3d_bones.png"
->>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
             self.assertTrue(sheet.save(str(out_path)))
         finally:
             r.cleanup()
 
-<<<<<<< HEAD
     def test_audio_analyzer_and_music_animation(self) -> None:
         sr = 48000
         analyzer = AudioAnalyzer(sample_rate=sr, sensitivity=1.0)
@@ -796,8 +746,6 @@ class CompanionTests(unittest.TestCase):
             elif cfg_file.exists():
                 cfg_file.unlink()
 
-=======
->>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
