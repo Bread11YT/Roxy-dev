@@ -56,16 +56,23 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec4 aColor;
 layout(location = 3) in vec4 aJoints;
 layout(location = 4) in vec4 aWeights;
+<<<<<<< HEAD
 layout(location = 5) in vec2 aUV;
 layout(location = 6) in vec4 aFaceData;
+=======
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform mat3 uNormalMat;
 uniform float uUseSkinning;
+<<<<<<< HEAD
 uniform mat4 uJoints[80];
 uniform vec3 uHeadOrigin;
 uniform float uMouthClose;
+=======
+uniform mat4 uJoints[32];
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
 out vec3 vWorldPos;
 out vec3 vNormal;
@@ -77,10 +84,13 @@ out vec4 vFaceData;
 void main() {
     vec4 localPos = vec4(aPos, 1.0);
     vec3 localNorm = aNormal;
+<<<<<<< HEAD
     if (aFaceData.y > 0.001 && uMouthClose > 0.001) {
         localPos.z += aFaceData.z * uMouthClose;
         localNorm = normalize(mix(localNorm, vec3(0.0, -0.18, 0.98), clamp(aFaceData.y * uMouthClose * 0.92, 0.0, 0.95)));
     }
+=======
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
     if (uUseSkinning > 0.5) {
         mat4 skinMat =
             aWeights.x * uJoints[int(aJoints.x + 0.5)] +
@@ -394,7 +404,32 @@ _SKINNED_NODE_NAMES = frozenset(
         "toast_bag_mesh",
         "baguette_mesh",
     }
+<<<<<<< HEAD
 )
+=======
+    FragColor = vec4(col, 1.0);
+}
+"""
+
+COMPOSITE_FRAG_SRC = """#version 330 core
+in vec2 vUv;
+uniform sampler2D uSceneTex;
+uniform sampler2D uBloomTex;
+uniform float uBloomStrength;
+out vec4 FragColor;
+
+void main() {
+    vec4 scene = texture(uSceneTex, vUv);
+    vec3 bloom = texture(uBloomTex, vUv).rgb * uBloomStrength;
+    vec3 bloom_srgb = pow(clamp(bloom, 0.0, 1.0), vec3(1.0 / 2.2));
+    float bloom_a = max(bloom_srgb.r, max(bloom_srgb.g, bloom_srgb.b)) * 0.50;
+    float out_a = clamp(scene.a + bloom_a * (1.0 - scene.a), 0.0, 1.0);
+    // Output valid premultiplied RGBA matching Format_ARGB32_Premultiplied
+    vec3 out_rgb = scene.rgb * scene.a + bloom_srgb * 0.50 * (1.0 - scene.a * 0.45);
+    FragColor = vec4(clamp(out_rgb, vec3(0.0), vec3(out_a)), out_a);
+}
+"""
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
 
 @dataclass
@@ -420,6 +455,22 @@ class _PrimitiveGPU:
     material_idx: int
 
 
+_SKINNED_NODE_NAMES = frozenset(
+    {
+        "body_mesh",
+        "arm_left_mesh",
+        "arm_right_mesh",
+        "pigtail_left_mesh",
+        "pigtail_right_mesh",
+        "head_mesh",
+        "Roxy",
+        "halo_mesh",
+        "toast_bag_mesh",
+        "baguette_mesh",
+    }
+)
+
+
 @dataclass
 class _NodeData:
     name: str
@@ -429,7 +480,11 @@ class _NodeData:
 
 
 class Character3DRenderer:
+<<<<<<< HEAD
     """Loads the rigged 3D Roxy model (FBX/GLB), builds its humanoid skeleton, and renders 60 FPS via OpenGL."""
+=======
+    """Loads rigged roxy_v2.glb, builds skeletal skinning, and renders 60 FPS frames via OpenGL."""
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
     canvas_w: int = 864
     canvas_h: int = 1152
@@ -446,6 +501,7 @@ class Character3DRenderer:
         self._node_by_name: dict[str, int] = {}
         self._mesh_primitives: dict[int, list[_PrimitiveGPU]] = {}
         self._raw_meshes: list[list[tuple[np.ndarray, np.ndarray, int]]] = []
+<<<<<<< HEAD
         self._eye_open_raw: dict[str, list[tuple[np.ndarray, np.ndarray, int]]] = {"left": [], "right": []}
         self._eye_open_prims: dict[str, list[_PrimitiveGPU]] = {"left": [], "right": []}
         self._skinned_meshes: list[tuple[str, int]] = []
@@ -462,6 +518,10 @@ class Character3DRenderer:
             "baguette": (0.64, 3.05, 0.45),
         }
         self._textures: list[QOpenGLTexture] = []
+=======
+        self._skinned_meshes: list[tuple[str, int]] = []
+        self._facial_root_idx: int | None = None
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
         if model_path.suffix.lower() == ".fbx":
             self._load_fbx(model_path)
@@ -622,8 +682,11 @@ class Character3DRenderer:
         if not self._materials:
             self._materials.append(_MaterialData("default", (1, 1, 1, 1), 0.5, 0.0))
 
+<<<<<<< HEAD
         arm_left_mesh_idx: int | None = None
         arm_right_mesh_idx: int | None = None
+=======
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         for idx, node in enumerate(gltf.get("nodes", [])):
             t = node.get("translation", [0.0, 0.0, 0.0])
             nd = _NodeData(
@@ -634,17 +697,24 @@ class Character3DRenderer:
             )
             self._nodes.append(nd)
             self._node_by_name[nd.name] = idx
+<<<<<<< HEAD
             if nd.mesh_idx is not None:
                 if nd.name == "arm_left_mesh":
                     arm_left_mesh_idx = nd.mesh_idx
                 elif nd.name == "arm_right_mesh":
                     arm_right_mesh_idx = nd.mesh_idx
+=======
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
         scenes = gltf.get("scenes", [])
         scene_idx = gltf.get("scene", 0)
         self._root_nodes = list(scenes[scene_idx].get("nodes", [])) if scenes else [0]
         self._facial_root_idx = self._node_by_name.get("part_head")
 
+<<<<<<< HEAD
+=======
+        # Map each mesh index to its node name and bind-pose world translation
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         mesh_node_info: dict[int, tuple[str, np.ndarray]] = {}
 
         def _walk_offsets(node_idx: int, acc_offset: np.ndarray) -> None:
@@ -660,13 +730,21 @@ class Character3DRenderer:
         for r_idx in self._root_nodes:
             _walk_offsets(r_idx, np.zeros(3, dtype=np.float32))
 
+<<<<<<< HEAD
         # Step 1: decode raw geometry arrays per mesh
         decoded_meshes: list[list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]]] = []
         for mesh in gltf.get("meshes", []):
+=======
+        for mesh_idx, mesh in enumerate(gltf.get("meshes", [])):
+            node_name, world_off = mesh_node_info.get(mesh_idx, ("", np.zeros(3, dtype=np.float32)))
+            is_skinned = node_name in _SKINNED_NODE_NAMES
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
             prims = []
             for p in mesh.get("primitives", []):
                 attrs = p["attributes"]
                 pos = read_accessor(attrs["POSITION"]).astype(np.float32)
+                if is_skinned:
+                    pos = pos + world_off
                 n_verts = len(pos)
                 if "NORMAL" in attrs:
                     norm = read_accessor(attrs["NORMAL"]).astype(np.float32)
@@ -693,6 +771,7 @@ class Character3DRenderer:
                 else:
                     indices = np.arange(n_verts, dtype=np.uint32)
                 mat_idx = int(p.get("material", 0))
+<<<<<<< HEAD
                 prims.append((pos, norm, col, indices, mat_idx))
             decoded_meshes.append(prims)
 
@@ -729,10 +808,18 @@ class Character3DRenderer:
                     joints, weights = compute_mesh_skinning(self.skeleton, node_name, pos_use, indices, mat_name)
                 else:
                     pos_use = pos
+=======
+                mat_name = self._materials[mat_idx].name if mat_idx < len(self._materials) else ""
+
+                if is_skinned:
+                    joints, weights = compute_mesh_skinning(self.skeleton, node_name, pos, indices, mat_name)
+                else:
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
                     joints = np.zeros((n_verts, 4), dtype=np.float32)
                     weights = np.zeros((n_verts, 4), dtype=np.float32)
                     weights[:, 0] = 1.0
 
+<<<<<<< HEAD
                 uv = np.zeros((n_verts, 2), dtype=np.float32)
                 fd = np.zeros((n_verts, 4), dtype=np.float32)
                 interleaved = np.hstack([pos_use, norm, col, joints, weights, uv, fd]).astype(np.float32)
@@ -747,6 +834,9 @@ class Character3DRenderer:
                             self._eye_open_raw[side_key].append((interleaved, side_tris.ravel(), mat_idx))
                     continue
 
+=======
+                interleaved = np.hstack([pos, norm, col, joints, weights]).astype(np.float32)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
                 prims.append((interleaved, indices, mat_idx))
             self._raw_meshes.append(prims)
 
@@ -800,9 +890,21 @@ class Character3DRenderer:
             self._u_joints = [
                 self._prog_main.uniformLocation(f"uJoints[{i}]") for i in range(MAX_BONES)
             ]
+<<<<<<< HEAD
+=======
+            self._u_blur = {
+                n: self._prog_blur.uniformLocation(n)
+                for n in ("uTex", "uDir")
+            }
+            self._u_comp = {
+                n: self._prog_comp.uniformLocation(n)
+                for n in ("uSceneTex", "uBloomTex", "uBloomStrength")
+            }
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
             tex_cache: dict[Path, QOpenGLTexture] = {}
 
+<<<<<<< HEAD
             def _load_tex(tpath: Path | None) -> QOpenGLTexture | None:
                 if tpath is None or not tpath.is_file():
                     return None
@@ -825,6 +927,10 @@ class Character3DRenderer:
                 mat.metallic_tex = _load_tex(mat.metallic_tex_path)
 
             stride = 24 * 4  # pos(3) + norm(3) + col(4) + joints(4) + weights(4) + uv(2) + face_data(4)
+=======
+            # Upload all mesh primitives to GPU
+            stride = 18 * 4  # pos(3) + norm(3) + col(4) + joints(4) + weights(4)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
             self._prog_main.bind()
             self._gl.glUniform1i(self._u_main["uBaseColorTex"], 0)
             self._gl.glUniform1i(self._u_main["uRoughnessTex"], 1)
@@ -860,10 +966,13 @@ class Character3DRenderer:
                     self._prog_main.setAttributeBuffer(3, GL_FLOAT, 40, 4, stride)
                     self._prog_main.enableAttributeArray(4)
                     self._prog_main.setAttributeBuffer(4, GL_FLOAT, 56, 4, stride)
+<<<<<<< HEAD
                     self._prog_main.enableAttributeArray(5)
                     self._prog_main.setAttributeBuffer(5, GL_FLOAT, 72, 2, stride)
                     self._prog_main.enableAttributeArray(6)
                     self._prog_main.setAttributeBuffer(6, GL_FLOAT, 80, 4, stride)
+=======
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
                     vao.release()
                     gpu_prims.append(_PrimitiveGPU(vao, vbo, ibo, len(indices), mat_idx))
@@ -903,6 +1012,7 @@ class Character3DRenderer:
         return QMatrix4x4(*m.ravel().tolist())
 
     def _resolve_pose(self, state: RigState, t: float) -> SkeletonPose:
+<<<<<<< HEAD
         """Return `state.pose` or synthesize a humanoid pose from legacy `RigState` scalars."""
         if state.pose is not None and state.pose.bones:
             pose = state.pose
@@ -917,6 +1027,11 @@ class Character3DRenderer:
                 )
                 return out
             return pose
+=======
+        """Return `state.pose` when present, or synthesize one from legacy RigState scalars."""
+        if state.pose is not None and state.pose.bones:
+            return state.pose
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
         pose = SkeletonPose()
         pose.set(
@@ -927,6 +1042,7 @@ class Character3DRenderer:
         sy = (1.0 + state.breath * 0.011) * state.body_squash_y
         sxz = (1.0 - state.breath * 0.003) / math.sqrt(max(0.75, state.body_squash_y))
         pose.set("chest", rot=(0.0, 0.0, -state.body_tilt_deg * 0.5), scale=(sxz, sy, sxz))
+<<<<<<< HEAD
         # -X = rightUpperArm, +X = leftUpperArm
         pose.set("rightUpperArm", rot=(state.arm_left_fwd_deg, 0.0, -state.arm_left_deg))
         pose.set("rightLowerArm", rot=(state.arm_left_elbow_fwd_deg, 0.0, -state.arm_left_elbow_deg))
@@ -937,21 +1053,37 @@ class Character3DRenderer:
             "toastBag",
             rot=(-abs(state.toast_swing_deg) * 0.35 - max(0.0, state.toast_swing_deg) * 1.1, 0.0, state.toast_swing_deg),
         )
+=======
+        pose.set("shoulder_l", rot=(state.arm_left_fwd_deg, 0.0, -state.arm_left_deg))
+        pose.set("shoulder_r", rot=(state.arm_right_fwd_deg, 0.0, state.arm_right_deg))
+        pose.set("toast_bag", rot=(state.toast_swing_deg * 0.35, 0.0, state.toast_swing_deg))
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         pose.set("baguette", rot=(0.0, 0.0, state.baguette_swing_deg))
         pose.set(
             "head",
             rot=(state.look_y * 7.5, state.look_x * 11.5, -state.head_tilt_deg),
             pos=(state.head_dx * 0.003, -state.head_dy * 0.003, 0.0),
         )
+<<<<<<< HEAD
         pose.set("rightPigtail1", rot=(math.sin(t * 1.6) * 2.2, 0.0, -state.pigtail_left_deg * 0.65))
         pose.set("rightPigtail2", rot=(math.sin(t * 1.6 + 0.4) * 2.0, 0.0, -state.pigtail_left_deg * 0.55))
         pose.set("leftPigtail1", rot=(math.sin(t * 1.6 + 0.5) * 2.2, 0.0, -state.pigtail_right_deg * 0.65))
         pose.set("leftPigtail2", rot=(math.sin(t * 1.6 + 0.9) * 2.0, 0.0, -state.pigtail_right_deg * 0.55))
+=======
+        pose.set("pigtail_l_1", rot=(math.sin(t * 1.6) * 2.2, 0.0, -state.pigtail_left_deg * 0.65))
+        pose.set("pigtail_l_2", rot=(math.sin(t * 1.6 + 0.4) * 2.0, 0.0, -state.pigtail_left_deg * 0.55))
+        pose.set("pigtail_r_1", rot=(math.sin(t * 1.6 + 0.5) * 2.2, 0.0, -state.pigtail_right_deg * 0.65))
+        pose.set("pigtail_r_2", rot=(math.sin(t * 1.6 + 0.9) * 2.0, 0.0, -state.pigtail_right_deg * 0.55))
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         pose.set("halo", rot=(0.0, math.sin(t * 0.85) * 4.5, 0.0), pos=(0.0, -state.halo_bob * 0.004, 0.0))
         return pose
 
     def _facial_local_matrix(self, node: _NodeData, state: RigState) -> tuple[QMatrix4x4, bool]:
+<<<<<<< HEAD
         """Compute local transform and visibility for facial overlays attached to `head`."""
+=======
+        """Compute local transform and visibility for facial overlays attached to the head bone."""
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         mat = QMatrix4x4()
         mat.translate(*node.translation)
         visible = True
@@ -959,7 +1091,11 @@ class Character3DRenderer:
         mood = state.mood
 
         if name in ("part_iris_left", "part_iris_right"):
+<<<<<<< HEAD
             if mood in ("happy", "sleepy") or (mood == "wink" and name == "part_iris_right") or state.blink >= 0.72:
+=======
+            if mood in ("happy", "sleepy") or (mood == "wink" and name == "part_iris_right"):
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
                 visible = False
             else:
                 # Orbit iris around head curvature center (0, py, 0) so curved iris tracks curved sclera without clipping
@@ -1005,21 +1141,32 @@ class Character3DRenderer:
 
         return mat, visible
 
+<<<<<<< HEAD
     def _draw_prim_list(
         self,
         prims: list[_PrimitiveGPU],
         blush_boost: float,
     ) -> None:
+=======
+    def _draw_primitives(self, mesh_idx: int, state: RigState, blush_boost: float, glow_only: bool) -> None:
+        prims = self._mesh_primitives.get(mesh_idx, ())
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         um = self._u_main
         self._gl.glUniform1f(um["uBlushBoost"], float(blush_boost))
 
         for prim in prims:
             mat = self._materials[prim.material_idx]
+<<<<<<< HEAD
+=======
+            if glow_only and not mat.is_emissive:
+                continue
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
             self._prog_main.setUniformValue(
                 um["uBaseColor"], mat.base_color[0], mat.base_color[1], mat.base_color[2], mat.base_color[3]
             )
             self._gl.glUniform1f(um["uRoughness"], float(mat.roughness))
             self._gl.glUniform1f(um["uMetallic"], float(mat.metallic))
+<<<<<<< HEAD
 
             if mat.base_color_tex is not None:
                 mat.base_color_tex.bind(0)
@@ -1038,6 +1185,18 @@ class Character3DRenderer:
                 self._gl.glUniform1f(um["uHasMetallicTex"], 1.0)
             else:
                 self._gl.glUniform1f(um["uHasMetallicTex"], 0.0)
+=======
+            self._prog_main.setUniformValue(um["uEmissive"], mat.emissive[0], mat.emissive[1], mat.emissive[2])
+            boost = 0.0
+            if mat.is_emissive:
+                if "Halo" in mat.name:
+                    boost = 2.8 + 1.1 * state.halo_glow
+                elif "Filament" in mat.name:
+                    boost = 2.5
+                else:
+                    boost = 1.8
+            self._gl.glUniform1f(um["uEmissiveBoost"], float(boost))
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
             prim.vao.bind()
             self._gl.glDrawElements(GL_TRIANGLES, prim.index_count, GL_UNSIGNED_INT, _ZERO_PTR)
@@ -1048,6 +1207,10 @@ class Character3DRenderer:
         node_idx: int,
         parent_mat: QMatrix4x4,
         state: RigState,
+<<<<<<< HEAD
+=======
+        glow_only: bool,
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
     ) -> None:
         node = self._nodes[node_idx]
         if node.name in _SKINNED_NODE_NAMES:
@@ -1061,12 +1224,19 @@ class Character3DRenderer:
             um = self._u_main
             self._prog_main.setUniformValue(um["uModel"], world_mat)
             self._prog_main.setUniformValue(um["uNormalMat"], world_mat.normalMatrix())
+<<<<<<< HEAD
             prims = self._mesh_primitives.get(node.mesh_idx, [])
             blush = state.blush_alpha if node.name.startswith("part_eyelid_patch_") else 0.0
             self._draw_prim_list(prims, blush_boost=blush)
 
         for child_idx in node.children:
             self._draw_facial_recursive(child_idx, world_mat, state)
+=======
+            self._draw_primitives(node.mesh_idx, state, blush_boost=0.0, glow_only=glow_only)
+
+        for child_idx in node.children:
+            self._draw_facial_recursive(child_idx, world_mat, state, glow_only)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
     def _draw_character(
         self,
@@ -1074,6 +1244,7 @@ class Character3DRenderer:
         q_skin_mats: list[QMatrix4x4],
         head_world_mat: QMatrix4x4,
         state: RigState,
+<<<<<<< HEAD
     ) -> None:
         um = self._u_main
         self._gl.glUniform1f(um["uUseSkinning"], 1.0)
@@ -1098,6 +1269,12 @@ class Character3DRenderer:
             self._gl.glUniform1f(um["uTripoFace"], 0.0)
             self._gl.glUniform1f(um["uMouthClose"], 0.0)
 
+=======
+        glow_only: bool,
+    ) -> None:
+        um = self._u_main
+        self._gl.glUniform1f(um["uUseSkinning"], 1.0)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         for i, qmat in enumerate(q_skin_mats):
             if self._u_joints[i] >= 0:
                 self._prog_main.setUniformValue(self._u_joints[i], qmat)
@@ -1105,6 +1282,7 @@ class Character3DRenderer:
         self._prog_main.setUniformValue(um["uNormalMat"], root_mat.normalMatrix())
 
         for node_name, mesh_idx in self._skinned_meshes:
+<<<<<<< HEAD
             blush = state.blush_alpha if (node_name == "Roxy" or self._has_tripo_face) else 0.0
             self._draw_prim_list(self._mesh_primitives.get(mesh_idx, []), blush)
 
@@ -1113,12 +1291,20 @@ class Character3DRenderer:
         for side_key, is_closed in (("left", left_closed), ("right", right_closed)):
             if not is_closed:
                 self._draw_prim_list(self._eye_open_prims[side_key], 0.0)
+=======
+            blush = state.blush_alpha if node_name == "Roxy" else 0.0
+            self._draw_primitives(mesh_idx, state, blush_boost=blush, glow_only=glow_only)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
         if self._facial_root_idx is not None:
             self._gl.glUniform1f(um["uUseSkinning"], 0.0)
             head_mat = root_mat * head_world_mat
             for ch in self._nodes[self._facial_root_idx].children:
+<<<<<<< HEAD
                 self._draw_facial_recursive(ch, head_mat, state)
+=======
+                self._draw_facial_recursive(ch, head_mat, state, glow_only)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
     def render_image(self, state: RigState, width: int, height: int, yaw_deg: float, time_sec: float) -> QImage:
         """Render animated 3D model into an RGBA QImage of exact pixel size (width x height)."""
@@ -1146,6 +1332,26 @@ class Character3DRenderer:
             use_pose_root_yaw = bool(state.pose is not None and state.pose.bones)
             root_mat = QMatrix4x4()
             root_mat.rotate(yaw_deg if use_pose_root_yaw else (yaw_deg + state.body_yaw_offset_deg), 0.0, 1.0, 0.0)
+<<<<<<< HEAD
+=======
+
+            world_mats, skin_mats = self.skeleton.compute_transforms(pose)
+            q_world_mats = [self._np_to_qmat(m) for m in world_mats]
+            q_skin_mats = [self._np_to_qmat(m) for m in skin_mats]
+            while len(q_skin_mats) < MAX_BONES:
+                q_skin_mats.append(QMatrix4x4())
+
+            self._last_bone_worlds = [root_mat * wm for wm in q_world_mats]
+            head_idx = self.skeleton.index_of("head")
+            hips_idx = self.skeleton.index_of("hips")
+            toast_idx = self.skeleton.index_of("toast_bag")
+            bag_idx = self.skeleton.index_of("baguette")
+            head_world = q_world_mats[head_idx]
+            self._last_head_mat = root_mat * head_world
+            self._last_body_mat = root_mat * q_skin_mats[hips_idx]
+            self._last_toast_mat = root_mat * q_skin_mats[toast_idx]
+            self._last_bag_mat = root_mat * q_skin_mats[bag_idx]
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
             world_mats, skin_mats = self.skeleton.compute_transforms(pose)
             q_world_mats = [self._np_to_qmat(m) for m in world_mats]
@@ -1176,7 +1382,12 @@ class Character3DRenderer:
             self._prog_main.bind()
             self._prog_main.setUniformValue(um["uViewProj"], vp)
             self._prog_main.setUniformValue(um["uCamPos"], cam_pos)
+<<<<<<< HEAD
             self._draw_character(root_mat, q_skin_mats, head_world, state)
+=======
+            gl.glUniform1f(um["uGlowOnly"], 0.0)
+            self._draw_character(root_mat, q_skin_mats, head_world, state, glow_only=False)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
             self._fbo_msaa.release()
 
             QOpenGLFramebufferObject.blitFramebuffer(
@@ -1186,7 +1397,75 @@ class Character3DRenderer:
                 QRect(0, 0, w, h),
             )
 
+<<<<<<< HEAD
             return self._fbo_scene.toImage(True)
+=======
+            # 2. Render emissive glow pass at 1/3 resolution + separable blur
+            gw, gh = self._fbo_glow_a.width(), self._fbo_glow_a.height()
+            self._fbo_glow_a.bind()
+            gl.glViewport(0, 0, gw, gh)
+            gl.glClearColor(0.0, 0.0, 0.0, 0.0)
+            gl.glClear(GL_COLOR_BUFFER_BIT)
+            gl.glDisable(GL_DEPTH_TEST)
+
+            self._prog_main.bind()
+            self._prog_main.setUniformValue(um["uViewProj"], vp)
+            self._prog_main.setUniformValue(um["uCamPos"], cam_pos)
+            gl.glUniform1f(um["uGlowOnly"], 1.0)
+            self._draw_character(root_mat, q_skin_mats, head_world, state, glow_only=True)
+            self._fbo_glow_a.release()
+
+            self._quad_vao.bind()
+            self._prog_blur.bind()
+            self._prog_blur.setUniformValue(ub["uTex"], 0)
+
+            # Horizontal blur: glow_a -> glow_b
+            self._fbo_glow_b.bind()
+            gl.glActiveTexture(0x84C0)
+            gl.glBindTexture(GL_TEXTURE_2D, self._fbo_glow_a.texture())
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+            self._prog_blur.setUniformValue(ub["uDir"], 1.8 / gw, 0.0)
+            gl.glDrawArrays(GL_TRIANGLES, 0, 6)
+            self._fbo_glow_b.release()
+
+            # Vertical blur: glow_b -> glow_a
+            self._fbo_glow_a.bind()
+            gl.glBindTexture(GL_TEXTURE_2D, self._fbo_glow_b.texture())
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+            self._prog_blur.setUniformValue(ub["uDir"], 0.0, 1.8 / gh)
+            gl.glDrawArrays(GL_TRIANGLES, 0, 6)
+            self._fbo_glow_a.release()
+
+            # 3. Composite scene + bloom into fbo_out
+            self._fbo_out.bind()
+            gl.glViewport(0, 0, w, h)
+            gl.glClearColor(0.0, 0.0, 0.0, 0.0)
+            gl.glClear(GL_COLOR_BUFFER_BIT)
+            self._prog_comp.bind()
+            gl.glActiveTexture(0x84C0)
+            gl.glBindTexture(GL_TEXTURE_2D, self._fbo_scene.texture())
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+            gl.glActiveTexture(0x84C1)
+            gl.glBindTexture(GL_TEXTURE_2D, self._fbo_glow_a.texture())
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+            gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+            self._prog_comp.setUniformValue(uc["uSceneTex"], 0)
+            self._prog_comp.setUniformValue(uc["uBloomTex"], 1)
+            gl.glUniform1f(uc["uBloomStrength"], float(0.75 + 0.25 * state.halo_glow))
+            gl.glDrawArrays(GL_TRIANGLES, 0, 6)
+            self._quad_vao.release()
+
+            img = self._fbo_out.toImage(True)
+            self._fbo_out.release()
+            return img
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         finally:
             self._ctx.doneCurrent()
 
@@ -1206,6 +1485,15 @@ class Character3DRenderer:
 
     def hit_zone(self, canvas_pt: QPointF) -> str:
         """Identify which 3D body part lies closest to the clicked canvas coordinate."""
+<<<<<<< HEAD
+=======
+        head_c = self._project_to_canvas(QVector3D(0.0, 0.42, 0.05), self._last_head_mat)
+        hp_l = self._project_to_canvas(QVector3D(-0.48, 0.28, 0.0), self._last_head_mat)
+        hp_r = self._project_to_canvas(QVector3D(0.48, 0.28, 0.0), self._last_head_mat)
+        toast_c = self._project_to_canvas(QVector3D(-0.65, 3.25, 0.45), self._last_toast_mat)
+        bag_c = self._project_to_canvas(QVector3D(0.68, 3.05, 0.35), self._last_bag_mat)
+
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
         def dist(a: QPointF, b: QPointF) -> float:
             return math.hypot(a.x() - b.x(), a.y() - b.y())
 
@@ -1318,6 +1606,26 @@ class Character3DRenderer:
             self._draw_debug_bones(painter)
         for particle in state.particles:
             self._draw_particle(painter, particle)
+        painter.restore()
+
+    def _draw_debug_bones(self, painter: QPainter) -> None:
+        """Overlay skeleton bone lines and joint dots for authoring/debugging animations."""
+        painter.save()
+        pts = [self._project_to_canvas(QVector3D(0.0, 0.0, 0.0), m) for m in self._last_bone_worlds]
+        pen_line = QPen(QColor(80, 235, 255, 220), 2.5)
+        painter.setPen(pen_line)
+        for bone in self.skeleton.bones:
+            if bone.parent_idx is not None:
+                painter.drawLine(pts[bone.parent_idx], pts[bone.index])
+            else:
+                # Root to tail
+                tail_local = QVector3D(*bone.tail_pos) - QVector3D(*bone.head_pos)
+                tail_pt = self._project_to_canvas(tail_local, self._last_bone_worlds[bone.index])
+                painter.drawLine(pts[bone.index], tail_pt)
+        painter.setPen(QPen(QColor(20, 20, 28, 230), 1.5))
+        painter.setBrush(QColor(255, 196, 56, 240))
+        for pt in pts:
+            painter.drawEllipse(pt, 4.5, 4.5)
         painter.restore()
 
     def cleanup(self) -> None:

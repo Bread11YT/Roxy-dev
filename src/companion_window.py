@@ -148,11 +148,19 @@ class CompanionWindow(QWidget):
     def _play_action(self, action: str) -> None:
         self.animator.set_loop_action(None)
         self.animator.trigger_action(action)
+<<<<<<< HEAD
         if action in ("wave", "jump", "twirl", "dance", "cheer", "vrma_greeting", "vrma_peace", "vrma_show"):
             hpt = self._head_anchor_canvas()
             self.animator.spawn_burst("sparkle", hpt.x(), hpt.y() + 65.0, count=6)
             self.animator.trigger_mood("happy", duration=2.6, blush=True)
         elif action in ("nod", "bow", "vrma_model", "vrma_spin", "vrma_shoot", "vrma_squat"):
+=======
+        if action in ("wave", "jump", "twirl", "dance", "cheer"):
+            hpt = self._head_anchor_canvas()
+            self.animator.spawn_burst("sparkle", hpt.x(), hpt.y() + 65.0, count=6)
+            self.animator.trigger_mood("happy", duration=2.2, blush=True)
+        elif action in ("nod", "bow"):
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
             hpt = self._head_anchor_canvas()
             self.animator.spawn_burst("note", hpt.x(), hpt.y() + 60.0, count=4)
 
@@ -618,6 +626,7 @@ class CompanionWindow(QWidget):
             act_bones.triggered.connect(lambda chk: setattr(self.renderer, "show_bones", bool(chk)))
             cam_menu.addAction(act_bones)
 
+<<<<<<< HEAD
         if any(k in visible for k in ("animations", "music", "mood", "timer", "notes")):
             _ensure_sep()
 
@@ -698,6 +707,30 @@ class CompanionWindow(QWidget):
                 sv_act.triggered.connect(lambda _chk, v=sval: self._set_music_sensitivity(v))
                 sens_group.addAction(sv_act)
                 music_menu.addAction(sv_act)
+=======
+        menu.addSeparator()
+
+        # Animations submenu
+        anim_menu = menu.addMenu("Анимации")
+        for akey, alabel in [
+            ("wave", "Помахать рукой"),
+            ("cheer", "Ура! (подбодрить)"),
+            ("bow", "Поклониться"),
+            ("jump", "Подпрыгнуть"),
+            ("twirl", "Покружиться 360°"),
+            ("dance", "Станцевать"),
+            ("nod", "Кивать под музыку"),
+            ("peek", "Любопытный наклон"),
+        ]:
+            a_act = QAction(alabel, anim_menu)
+            a_act.triggered.connect(lambda _chk, k=akey: self._play_action(k))
+            anim_menu.addAction(a_act)
+        anim_menu.addSeparator()
+        act_dance_loop = QAction("Постоянный танец", anim_menu, checkable=True)
+        act_dance_loop.setChecked(self.animator._loop_action == "dance")
+        act_dance_loop.triggered.connect(self._toggle_dance_loop)
+        anim_menu.addAction(act_dance_loop)
+>>>>>>> 3778126b00fae1b86285d8c22b0fc535b209c687
 
         # Mood submenu
         if "mood" in visible:
