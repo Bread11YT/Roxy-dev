@@ -829,6 +829,62 @@ def _annotate_tripo_face(prim: LoadedPrimitive, head_pos: tuple[float, float, fl
     prim.face_data = fd
 
 
+def _add_crossbody_strap(prim: LoadedPrimitive, bones: dict[str, int]) -> None:
+    """Sweep a leather band over the shoulder, behind the hood and around the waist."""
+    if prim.uv is None or not {"hips", "spine", "chest", "toastBag"} <= bones.keys():
+        return
+    # Bind-space centerline, outward normal and progress from chest to hip to pouch.
+    knots = np.array([
+        (.31,4.39,.30, 0,0,1, 0), (.38,4.56,.425, 0,.3,1, 0),
+        (.46,4.71,.38, 0,.7,.7, 0), (.49,4.79,.19, 0,1,.25, 0),
+        (.49,4.80,-.08, 0,1,-.2, 0), (.46,4.76,-.28, 0,.6,-1, 0),
+        (.365,4.56,-.39, 0,0,-1, 0), (.19,4.31,-.36, 0,0,-1,.45),
+        (.04,4.12,-.345, 0,0,-1,.85), (-.14,3.91,-.326, 0,0,-1,1.3),
+        (-.32,3.72,-.285, -.4,0,-1,1.7), (-.49,3.61,-.19, -.8,0,-.6,2),
+        (-.57,3.56,.01, -1,0,0,2), (-.59,3.49,.22, -1,0,.4,2.4),
+        (-.60,3.39,.337, -.7,0,.7,3)
+    ])
+    padded = np.pad(knots, ((1,1),(0,0)), mode="edge")
+    path = []
+    for i in range(len(knots)-1):
+        a,b,c,d = padded[i:i+4]
+        for t in np.arange(6)/6:
+            path.append(b + .5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(3*b-a-3*c+d))))
+    path = np.array(path + [knots[-1]])
+    tangent = np.gradient(path[:,:3], axis=0)
+    width = np.cross(tangent,path[:,3:6])
+    width /= np.linalg.norm(width,axis=1,keepdims=True)
+    normal = np.cross(width,tangent)
+    normal /= np.linalg.norm(normal,axis=1,keepdims=True)
+    chain = [bones[n] for n in ("chest","spine","hips","toastBag")]
+    verts, norms, uv, joints, weights, faces = [], [], [], [], [], []
+    start = len(prim.pos)
+    section = [(-.054,.005),(-.048,.011),(.048,.011),(.054,.005),(.054,-.008),(-.054,-.008)]
+    distance = 0.
+    for i,row in enumerate(path):
+        if i:
+            distance += np.linalg.norm(row[:3]-path[i-1,:3])
+        u = np.clip(row[6],0,3)
+        k = min(int(u),2)
+        for j,(w,h) in enumerate(section):
+            verts.append(row[:3]+width[i]*w+normal[i]*h)
+            norms.append(normal[i] if j<4 else -normal[i])
+            uv.append((-2+w,distance))  # negative U identifies the sewn leather material
+            joints.append((chain[k],chain[k+1],0,0))
+            weights.append((1-u+k,u-k,0,0))
+            if i:
+                a = start+(i-1)*6+j
+                b = start+(i-1)*6+(j+1)%6
+                faces.extend((a,b,a+6,b,b+6,a+6))
+    for attr, values in (("pos",verts),("norm",norms),("uv",uv),("joints",joints),
+                         ("weights",weights),("col",np.ones((len(verts),4))),
+                         ("face_data",np.zeros((len(verts),4)))):
+        data = getattr(prim,attr)
+        if data is not None:
+            setattr(prim,attr,np.vstack((data,np.asarray(values,dtype=data.dtype))))
+    prim.indices = np.append(prim.indices,np.asarray(faces,dtype=prim.indices.dtype))
+
+
 def _reskin_tripo_toast_bag(
     prim: LoadedPrimitive,
     bone_index_by_name: dict[str, int],
@@ -922,6 +978,7 @@ def _reskin_tripo_toast_bag(
             ((pos[:, 0] > -0.62) & (pos[:, 1] > 2.55) & (pos[:, 1] < 3.56))
             | ((pos[:, 0] > -0.55) & (pos[:, 1] >= 3.56) & (pos[:, 1] < 3.66))
             | ((pos[:, 0] > -0.74) & (pos[:, 1] > 2.55) & (pos[:, 1] < 3.02))
+            | ((pos[:, 0] > -0.53) & (pos[:, 0] < 0.32) & (pos[:, 1] < 3.9) & (pos[:, 1] > 3.5))
             | bag_mask
             | strap_mask
         ) & ~cream_sleeve_keep
@@ -987,11 +1044,11 @@ def _reskin_tripo_toast_bag(
         tri_has_arm = np.any((arm_w_all > 0.01)[tris], axis=1)
         bridge = tri_has_bag & tri_has_arm
         arm_skirt_bridge = (
-            np.any((arm_w_all > 0.25)[tris], axis=1)
-            & np.any(((arm_w_all < 0.05) & ~v_is_bag_or_strap)[tris], axis=1)
-            & (pos[tris, 1].mean(axis=1) < 3.72)
+            np.any((arm_w_all > 0.01)[tris], axis=1)
+            & np.any(((arm_w_all <= 0.01) & ~v_is_bag_or_strap)[tris], axis=1)
+            & (pos[tris, 1].mean(axis=1) < 3.78)
             & (pos[tris, 0].mean(axis=1) > -0.78)
-            & (pos[tris, 0].mean(axis=1) < -0.46)
+            & (pos[tris, 0].mean(axis=1) < -0.40)
         )
         # Preserve sleeve-side seam triangles (2 arm verts + 1 bag vert) by splitting their bag vertex onto the arm
         # tucked slightly behind (-Z) so neither the bag nor the sleeve gets a missing cutout.
@@ -1060,7 +1117,89 @@ def _reskin_tripo_toast_bag(
             prim.indices = tris[~drop].ravel().astype(np.uint32)
         else:
             prim.indices = tris.ravel().astype(np.uint32)
+        # Split the rigid pouch from the skirt at the triangle level. Keep
+        # the strap flexible and preserve the original UVs on both sides.
+        faces = prim.indices.reshape(-1, 3)
+        bag_weight = np.where(prim.joints == toast_idx, prim.weights, 0).sum(axis=1)
+        w = bag_weight[faces]
+        mixed = (np.ptp(w, axis=1) > 0.65) & (prim.pos[faces, 1].mean(axis=1) < 3.49)
+        if mixed.any():
+            rows = np.flatnonzero(mixed)
+            corners = faces[rows]
+            rigid = w[rows] > 0.5
+            minority = rigid != (rigid.sum(axis=1, keepdims=True) >= 2)
+            row, slot = np.nonzero(minority)
+            source = corners[row, slot]
+            # Copy skinning from the nearest of the two majority corners.
+            dist = np.linalg.norm(prim.pos[corners] - prim.pos[source, None], axis=2)
+            dist[minority] = np.inf
+            donor = corners[row, dist.argmin(axis=1)]
+            faces[rows, slot] = len(prim.pos) + row
+            for attr in ("pos", "norm", "col", "uv", "face_data", "joints", "weights"):
+                data = getattr(prim, attr)
+                if data is not None:
+                    ids = donor if attr in ("joints", "weights") else source
+                    setattr(prim, attr, np.concatenate((data, data[ids])))
+            cols = np.concatenate((cols, cols[source]))
         _cap_sleeve_seam_holes(prim, arm_ids, cols, bone_index_by_name)
+        # Seal the exposed jacket underneath separately so its center follows the hips.
+        torso = [bone_index_by_name[n] for n in ("hips", "spine", "spine1", "chest")
+                 if n in bone_index_by_name]
+        _cap_sleeve_seam_holes(prim, torso, cols, bone_index_by_name, lining=True)
+        if {"hips","spine","chest"} <= bone_index_by_name.keys():
+            _smooth_jacket(prim, bone_index_by_name)
+
+
+def _smooth_jacket(prim: LoadedPrimitive, bones: dict[str, int]) -> None:
+    """Diffuse isolated automatic weights along fabric, welding UV splits only."""
+    x,y,z = prim.pos.T
+    # Mixamo assigned arm influence to the jacket front and back. Match
+    # the spinal chain of the strap so the coat stays beneath it in a twist.
+    torso = (y>3.54) & (y<4.68) & (x>-.417) & (x<.717)
+    torso &= (z>-.52) & (z<.60)
+    chain = [bones[n] for n in ("hips","spine","chest")]
+    u = np.interp(y[torso], [3.6,4.04,4.56], [0,1,2])
+    prim.joints[torso] = [*chain,0]
+    prim.weights[torso] = np.column_stack((np.maximum(1-u,0),1-abs(u-1),np.maximum(u-1,0),np.zeros_like(u)))
+    region = (y>3.44) & (y<4.74) & (x>-.82) & (x<1.09)
+    tris = prim.indices.reshape(-1,3)
+    tris = tris[region[tris].all(axis=1)]
+    if not len(tris):
+        return
+    ids, corners = np.unique(tris.ravel(), return_inverse=True)
+    _, weld = np.unique(np.round(prim.pos[ids],5), axis=0, return_inverse=True)
+    triangles = weld[corners].reshape(-1,3)
+    a = triangles.ravel()
+    b = np.roll(triangles,1,axis=1).ravel()
+    count = np.bincount(weld)
+    degree = np.bincount(a) + np.bincount(b)
+    active = np.unique(prim.joints[ids][prim.weights[ids]>0]).astype(int)
+    if len(active) < 4:
+        return
+    weights = []
+    for joint in active:
+        w = (prim.weights[ids]*(prim.joints[ids]==joint)).sum(axis=1)
+        w = np.bincount(weld,w)/count
+        for _ in range(5):
+            w = .4*w+.6*(np.bincount(a,w[b])+np.bincount(b,w[a]))/degree
+        weights.append(w)
+    matrix = np.stack(weights,axis=1)
+    top = np.argsort(-matrix,axis=1)[:,:4]
+    w = np.take_along_axis(matrix,top,axis=1)
+    prim.joints[ids] = active[top[weld]]
+    prim.weights[ids] = (w/w.sum(axis=1,keepdims=True))[weld]
+    # A lining triangle must never share skin influences across the gap
+    # between cuff and pouch, even where their bind coordinates coincide.
+    faces = prim.indices.reshape(-1,3)
+    arm_ids = [bones[name] for name in ("rightUpperArm","rightLowerArm","rightHand") if name in bones]
+    arm = (np.isin(prim.joints,arm_ids)*prim.weights).sum(axis=1) > .5
+    seam = (y<3.83) & (y>3.08) & (x<-.4) & (x>-.82)
+    mixed = faces[seam[faces].all(axis=1) & arm[faces].any(axis=1) & ~arm[faces].all(axis=1)]
+    if len(mixed):
+        minority = arm[mixed] != (arm[mixed].sum(axis=1,keepdims=True) >= 2)
+        donor = mixed[np.arange(len(mixed)),(~minority).argmax(axis=1)]
+        prim.joints[mixed[minority]] = prim.joints[donor]
+        prim.weights[mixed[minority]] = prim.weights[donor]
 
 
 def _cap_sleeve_seam_holes(
@@ -1068,13 +1207,17 @@ def _cap_sleeve_seam_holes(
     arm_ids: list[int],
     cols: np.ndarray,
     bone_index_by_name: dict[str, int],
+    *, lining: bool = False,
 ) -> None:
     """Seal open boundary loops on the right sleeve left where Tripo fused it to the bag/torso."""
     from collections import Counter, defaultdict
 
     tris = prim.indices.reshape(-1, 3)
     arm_w = np.where(np.isin(prim.joints.astype(int), arm_ids), prim.weights, 0.0).sum(axis=1)
-    arm_tris = tris[np.all(arm_w[tris] > 0.5, axis=1)]
+    # Count both sides of the actual cut, including blended elbow vertices.
+    # Filtering by weight first creates false boundaries inside intact fabric.
+    local = (prim.pos[:, 0] < -0.35) & (prim.pos[:, 1] > 3.07) & (prim.pos[:, 1] < 3.83)
+    arm_tris = tris[np.any(local[tris], axis=1)]
     if len(arm_tris) < 3:
         return
 
@@ -1101,13 +1244,15 @@ def _cap_sleeve_seam_holes(
         pa = prim.pos[uid_rep[ua]]
         pb = prim.pos[uid_rep[ub]]
         if not (
-            -0.84 < pa[0] < -0.40
-            and -0.84 < pb[0] < -0.40
-            and 3.08 < pa[1] < 3.72
-            and 3.08 < pb[1] < 3.72
+            -0.84 < pa[0] < -0.36
+            and -0.84 < pb[0] < -0.36
+            and 3.08 < pa[1] < 3.82
+            and 3.08 < pb[1] < 3.82
             and -0.28 < pa[2] < 0.34
             and -0.28 < pb[2] < 0.34
         ):
+            continue
+        if not lining and min(arm_w[uid_rep[ua]], arm_w[uid_rep[ub]]) < 0.01:
             continue
         seam_edges.append((ua, ub))
         adj[ua].append(ub)
@@ -1139,6 +1284,8 @@ def _cap_sleeve_seam_holes(
     if not edge_comps:
         return
 
+    if len(cols) < len(prim.pos):
+        cols = np.pad(cols, ((0, len(prim.pos) - len(cols)), (0, 0)))
     r, g, b = cols[:, 0], cols[:, 1], cols[:, 2]
     cream_mask = (
         (r > 210)
@@ -1157,7 +1304,7 @@ def _cap_sleeve_seam_holes(
     else:
         uv_ref = np.array([0.0, 0.0], dtype=np.float32)
 
-    lower_arm_idx = float(bone_index_by_name.get("rightLowerArm", arm_ids[0]))
+    lower_arm_idx = float(arm_ids[0] if lining else bone_index_by_name.get("rightLowerArm", arm_ids[0]))
     new_pos: list[np.ndarray] = []
     new_norm: list[np.ndarray] = []
     new_uv: list[np.ndarray] = []
@@ -1188,7 +1335,7 @@ def _cap_sleeve_seam_holes(
             mean_n = np.array([1.0, 0.0, 0.2], dtype=np.float32)
             mean_n /= float(np.linalg.norm(mean_n))
 
-        n_bands = 1 if y_span < 0.14 else max(2, min(6, int(round(y_span / 0.09))))
+        n_bands = 1 if lining or y_span < 0.14 else max(2, min(6, int(round(y_span / 0.09))))
         u_to_band: dict[int, int] = {}
         band_nodes: list[list[int]] = [[] for _ in range(n_bands)]
         for u_val, r_idx in zip(u_list, reps):
@@ -1213,7 +1360,7 @@ def _cap_sleeve_seam_holes(
             g_arr = np.asarray(grp, dtype=np.int32)
             cp = prim.pos[g_arr].mean(axis=0).astype(np.float32)
             if n_bands == 1:
-                cp = cp + mean_n * 0.012
+                cp = cp + mean_n * 0.012 if not lining else cp
             elif float(pts[:, 2].min()) < 0.05:
                 # Gently tuck inner-wall spine slightly inward inside the sleeve tube so it stays clean behind the bag
                 cp[0] = min(float(cp[0]), float(prim.pos[g_arr, 0].mean()) - 0.008)
@@ -1922,6 +2069,8 @@ def load_fbx_model(path: Path) -> LoadedFBXModel:
             _annotate_tripo_face(bp, head_p)
             tex_p = materials[bp.material_idx].base_color_tex if bp.material_idx < len(materials) else None
             _reskin_tripo_toast_bag(bp, bone_index_by_name, tex_p)
+            if tex_p and tex_p.name == "anime_girl_3d_model_basecolor.jpg":
+                _add_crossbody_strap(bp, bone_index_by_name)
         has_tripo_face = len(body_raw) > 0
         head_top_y = max(0.85, float(_tail_for("head")[1] - head_p[1]) + 0.35) if "head" in fbx_pos_m else 1.2
         part_anchors = {

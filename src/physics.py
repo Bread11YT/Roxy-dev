@@ -278,7 +278,7 @@ class CompanionAnimator:
         self.pigtail_l.velocity += -imp_x * 0.55 - imp_y * 0.20
         self.pigtail_r.velocity += -imp_x * 0.55 + imp_y * 0.20
         self.body_spring.velocity += imp_x * 0.16
-        self.toast_spring.velocity += -imp_x * 0.32
+        self.toast_spring.velocity += -imp_x * 0.32 - imp_y * 0.28
         self.baguette_spring.velocity += -imp_x * 0.24
 
     def spawn_burst(self, kind: str, cx: float, cy: float, count: int = 5) -> None:
@@ -584,7 +584,7 @@ class CompanionAnimator:
         self.state.arm_right_elbow_deg = arm_r_elbow
         self.state.arm_right_elbow_fwd_deg = arm_r_elbow_fwd
         self.state.arm_right_wrist_deg = arm_r_wrist
-        self.state.toast_swing_deg = max(-18.0, min(2.5, self.toast_spring.step(dt, toast_target)))
+        self.state.toast_swing_deg = 15.0 * math.tanh(self.toast_spring.step(dt, toast_target) / 15.0)
         self.state.baguette_swing_deg = max(-18.0, min(18.0, self.baguette_spring.step(dt, bag_target)))
 
         # Build humanoid skeletal pose from declarative keyframe clips + procedural/spring layers
@@ -692,7 +692,8 @@ class CompanionAnimator:
         pose.add("leftPigtail2", rot=(math.sin(t * 1.6 + 0.95) * 2.6, 0.0, -self.state.pigtail_right_deg * 0.55))
         pose.add(
             "toastBag",
-            rot=(-abs(self.state.toast_swing_deg) * 0.35 - max(0.0, self.state.toast_swing_deg) * 1.1, 0.0, self.state.toast_swing_deg),
+            # Lift away from the skirt on either half of the swing.
+            rot=(-abs(self.state.toast_swing_deg) * 0.85, 0.0, self.state.toast_swing_deg),
         )
         pose.add("baguette", rot=(0.0, 0.0, self.state.baguette_swing_deg))
         pose.add("halo", rot=(0.0, math.sin(t * 0.85) * 4.5, 0.0), pos=(0.0, -self.state.halo_bob * 0.004, 0.0))

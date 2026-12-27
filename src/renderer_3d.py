@@ -67,6 +67,7 @@ uniform mat4 uJoints[80];
 uniform vec3 uHeadOrigin;
 uniform float uMouthClose;
 
+out vec3 vBind;
 out vec3 vWorldPos;
 out vec3 vNormal;
 out vec4 vColor;
@@ -91,6 +92,7 @@ void main() {
         localNorm = mat3(skinMat) * localNorm;
     }
     vec4 wp = uModel * localPos;
+    vBind = aPos;
     vWorldPos = wp.xyz;
     vNormal = normalize(uNormalMat * localNorm);
     vColor = aColor;
@@ -102,6 +104,7 @@ void main() {
 """
 
 FRAG_SRC = """#version 330 core
+in vec3 vBind;
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec4 vColor;
@@ -304,6 +307,110 @@ void apply_tripo_face(inout vec3 srgb_col, inout float rough, out float eye_flat
     }
 }
 
+// Paint in bind space: UV seams and joint motion cannot split the lettering.
+float panel(vec2 p, vec2 size, float radius) {
+    vec2 d = abs(p)-size+radius;
+    float edge = length(max(d,0.0))+min(max(d.x,d.y),0.0)-radius;
+    float aa = max(.0004,.55*fwidth(edge));
+    return 1.0-smoothstep(-aa,aa,edge);
+}
+
+float sleeveLabel(vec2 p) {
+    // N E O   P A T I S S E R I E, six rows of four bits per glyph.
+    const int font[14] = int[14](0x9ddbb9,0xf88e8f,0x699996,0,
+        0xe99e88,0x699f99,0xf22222,0x722227,0x78861e,0x78861e,
+        0xf88e8f,0xe99ea9,0x722227,0xf88e8f);
+    vec2 q = p*vec2(80.,72.);
+    int i = int(floor(q.x/5.));
+    if(i<0 || i>=14 || q.y<0. || q.y>=6.) return 0.;
+    int x = int(mod(q.x,5.));
+    if(x>=4) return 0.;
+    return float((font[i] >> (23-4*int(q.y)-x)) & 1);
+}
+
+vec3 tailor(vec3 p, vec3 color) {
+    float x=p.x, y=p.y, z=p.z;
+    vec3 cocoa=vec3(.255,.146,.094), gold=vec3(1.,.823,.34);
+    vec3 cream=vec3(.985,.861,.645), orange=vec3(.955,.645,.24);
+    if(vUV.x < -1.5) {
+        float w=abs(vUV.x+2.);
+        float stitch=panel(vec2(w-.040,mod(vUV.y,.036)-.018),vec2(.0023,.011),.001);
+        return mix(cocoa*(1.15-.4*smoothstep(.046,.054,w)),vec3(.82,.55,.3),stitch);
+    }
+    if(y>3.01 && y<3.51 && z>.31 && x<-.28) {
+        vec2 face=vec2(dot(p.xz-vec2(-.523,.478),vec2(.84,.54))-.11*(y-3.26),y-3.26);
+        float depth=dot(p.xz,vec2(-.54,.84));
+        if(depth>.535) {
+            float frame=panel(face,vec2(.17,.165),.022);
+            vec3 bread=mix(cream,cocoa*.83,panel(face,vec2(.137,.133),.016));
+            float eyes=panel(vec2(abs(face.x)-.066,face.y-.036),vec2(.014,.023),.008);
+            float smile=panel(vec2(face.x,face.y+.055-5.*face.x*face.x),vec2(.046,.008),.006);
+            bread=mix(bread,vec3(1.,.86,.39),max(eyes,smile));
+            color=mix(color,bread,frame);
+        }
+    }
+    if(y>2.18 && y<2.355 && abs(x-.15)<.567) {
+        float band=1.-smoothstep(.009,.015,abs(y-2.252));
+        color=mix(color,mix(cocoa*1.23,gold,band),1.-smoothstep(.066,.099,abs(y-2.252)));
+    }
+    if(x>1.04 && z>.24 && y>4.35 && y<4.77) {
+        float edge=y-.50*(x-1.22);
+        if(z<.492 && edge<4.73 && edge>4.41) color=cocoa;
+    }
+    if(x>1.15 && z>.32 && y>4.81 && color.g<.45)
+        color=vec3(.986,.805,.685);
+    if(x< -1.12 && y<2.88 && z>-.24 && color.g<.39)
+        color=vec3(.96,.776,.646);
+    // Orange sleeve panels follow the resting arm, not world-space height.
+    if(x<-.52 && y>3.18 && y<4.21 && z<.31) {
+        float axis=-.89+.44*(y-3.39);
+        float lateral=axis-x;
+        float offset=.88*(z-.138)-.42*(lateral-.16);
+        float along=y-.14*(x+1.);
+        if(lateral>-.01 && along>3.17 && along<4.145) {
+            float stripe=1.-smoothstep(.082,.092,abs(offset));
+            float blend=smoothstep(-.01,.07,lateral)*smoothstep(3.17,3.23,along);
+            float ink=sleeveLabel(vec2((along-3.21)*.966,.042+offset));
+            vec3 base=mix(cream,orange,stripe);
+            color=mix(color,mix(base,vec3(1.,.968,.80),ink),blend);
+        }
+        if(z<-.035 && x<-.63 && y<4.15) {
+            float seam=.56*(y-3.38)-.98;
+            float w=smoothstep(.03,.13,-z)*smoothstep(3.18,3.26,y)*smoothstep(.63,.7,-x);
+            color=mix(color,mix(orange,cream,smoothstep(seam-.006,seam+.006,x)),w);
+        }
+    }
+    if(x>.66 && x<1.17 && y>3.85 && y<4.47 && z<-.01 && z>-.32) {
+        float seam=4.01+.29*(x-.85);
+        color=mix(color,mix(cream,orange,smoothstep(seam-.006,seam+.006,y)),
+                  smoothstep(.01,.1,-z)*smoothstep(.66,.76,x)*smoothstep(3.85,3.97,y)*(1.-smoothstep(4.29,4.47,y))*(1.-smoothstep(1.02,1.17,x)));
+    }
+    if(y>4.45 && y<4.73 && abs(x-.15)<.34 && z>.31 && color.g<.16)
+        color=mix(color,cocoa,.7);
+    if(z<-.16 && y>2.83 && y<3.41 && abs(x-.15)<.63 && color.g<.18)
+        color=mix(color,cocoa,.48);
+    // Inset ankle discs and four rows of raised-looking laces.
+    if(y<.48 && y>.21) {
+        float side=sign(x-.15);
+        float foot=side*(x-.15)-.31+.28*z;
+        if(foot<-.10) {
+            float d=length(vec2(z+.103,y-.319));
+            vec3 badge=mix(gold,orange,smoothstep(.065,.071,d));
+            badge=mix(badge,cream,1.-smoothstep(.003,.007,abs(d-.078)));
+            color=mix(color,badge,1.-smoothstep(.091,.099,d));
+        }
+        if(z>.11 && z<.32 && y>.29 && abs(foot)<.122) {
+            float row=.52*z+.48*(.62-y)+.009*sin(foot*19.);
+            float dist=abs(mod(row-.119,.045)-.0225);
+            float mask=smoothstep(.11,.135,z)*(1.-smoothstep(.29,.32,z))*
+                       (1.-smoothstep(.089,.12,abs(foot)));
+            vec3 lace=mix(cream,vec3(.74,.53,.36),smoothstep(.011,.021,dist));
+            color=mix(color,lace,mask);
+        }
+    }
+    return color;
+}
+
 void main() {
     vec2 uv = vec2(vUV.x, 1.0 - vUV.y);
     float rough = uRoughness;
@@ -315,6 +422,11 @@ void main() {
     if (uHasBaseColorTex > 0.5) {
         vec3 tex_srgb = texture(uBaseColorTex, uv).rgb;
         if (uTripoFace > 0.5) {
+            // Recover fine lines lost to trilinear filtering, retaining mipmaps.
+            vec3 detail = texture(uBaseColorTex, uv, -0.55).rgb;
+            vec3 coarse = texture(uBaseColorTex, uv, 0.75).rgb;
+            tex_srgb = clamp(detail + clamp((detail - coarse) * 0.32, -0.045, 0.045), 0.0, 1.0);
+            tex_srgb = tailor(vBind,tex_srgb);
             apply_tripo_face(tex_srgb, rough, eye_flat_n);
         }
         albedo *= pow(max(tex_srgb, vec3(0.0)), vec3(2.2));
